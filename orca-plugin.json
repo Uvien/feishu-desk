@@ -2,6 +2,9 @@
   "manifestVersion": 2,
   "id": "feishu-desk",
   "name": "飞书需求台",
+  "author": {
+    "name": "Uvia"
+  },
   "version": "0.6.1",
   "description": "飞书项目与云文档研发工作台，支持自定义栏目、按工作区派发、Agent 会话和每周总结。",
   "execution": "trusted-worker",
