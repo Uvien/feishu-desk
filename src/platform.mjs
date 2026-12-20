@@ -17,7 +17,8 @@ export function cliDirectories(platform = process.platform, env = process.env, h
     if (env.LOCALAPPDATA) paths.push(join(env.LOCALAPPDATA, 'Programs', 'Orca', 'resources', 'bin'))
     if (env.ProgramFiles) paths.push(join(env.ProgramFiles, 'nodejs'), join(env.ProgramFiles, 'Orca', 'resources', 'bin'))
     paths.push(join(home, '.local', 'bin'), join(home, '.npm-global'))
-    return [...new Set(paths.filter(usable))]
+    const unquoted = paths.map((dir) => dir.replace(/^"([^"]+)"$/, '$1'))
+    return [...new Set(unquoted.filter(usable))]
   }
 
   paths.push(join(home, '.local/bin'), join(home, '.npm-global/bin'), join(home, '.volta/bin'))
@@ -55,6 +56,11 @@ export function cliDirectories(platform = process.platform, env = process.env, h
 const npmEntry = {
   meegle: 'node_modules/@lark-project/meegle/bin/meegle.js',
   'lark-cli': 'node_modules/@larksuite/cli/scripts/run.js',
+}
+
+/** Linux 的 orca 是读屏器，执行和排障提示都要使用 IDE 的命令名。 */
+export function cliName(program, platform = process.platform) {
+  return program === 'orca' && platform === 'linux' ? 'orca-ide' : program
 }
 
 /** 调用方先校验命令白名单。Windows 上 npm 的脚本通过 node.exe 直接接收独立参数。 */
@@ -97,7 +103,7 @@ export function resolveCli(program, args, dirs, platform = process.platform) {
     }
     if (needsNode) throw Object.assign(new Error('找不到 Node.js'), { code: 'NO_NODE' })
   } else {
-    const name = program === 'orca' && platform === 'linux' ? 'orca-ide' : program
+    const name = cliName(program, platform)
     const candidates = dirs.map((dir) => posix.join(dir, name))
     if (program === 'orca' && platform === 'darwin') {
       const bundled = 'Applications/Orca.app/Contents/Resources/bin/orca'
@@ -107,5 +113,5 @@ export function resolveCli(program, args, dirs, platform = process.platform) {
     if (file) return { file, args }
   }
   if (denied) throw Object.assign(new Error('没有执行权限'), { code: 'EACCES' })
-  throw Object.assign(new Error('找不到 ' + program), { code: 'ENOENT' })
+  throw Object.assign(new Error('找不到 ' + cliName(program, platform)), { code: 'ENOENT' })
 }

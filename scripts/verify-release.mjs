@@ -193,6 +193,7 @@ function checkZip(zipPath, files, dirs) {
   check(u32(end + 4) === 0 && u16(end + 8) === count && start + u32(end + 12) === end, invalid)
 
   const seen = new Set()
+  const ranges = []
   let cursor = start
   for (let i = 0; i < count; i++) {
     check(u32(cursor) === 0x02014b50, invalid)
@@ -231,9 +232,24 @@ function checkZip(zipPath, files, dirs) {
     const actual = method === 0 ? raw : inflateRawSync(raw, { maxOutputLength: expected.length || 1 })
     check(actual.equals(expected), mismatch)
     check(crc32(actual) === u32(cursor + 16), invalid)
+    let next = data + size
+    if (flags & 8) {
+      // 数据描述符可带签名，后面依次是 CRC、压缩长度和原始长度。
+      if (u32(next) === 0x08074b50) next += 4
+      check(zip.subarray(next, next + 12).equals(zip.subarray(cursor + 16, cursor + 28)), invalid)
+      next += 12
+    }
+    ranges.push([local, next])
     cursor += 46 + length + u16(cursor + 30) + u16(cursor + 32)
   }
   check(cursor === end, invalid)
+  // 中央目录顺序可以不同，但本地记录必须完整覆盖数据区，不能夹带未登记的文件。
+  let offset = 0
+  for (const [from, to] of ranges.sort((a, b) => a[0] - b[0])) {
+    check(from === offset, invalid)
+    offset = to
+  }
+  check(offset === start, invalid)
   for (const path of files.keys()) check(seen.has(path), `ZIP 缺少 ${path}`)
 }
 

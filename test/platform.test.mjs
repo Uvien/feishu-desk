@@ -23,7 +23,7 @@ function fixtures(t, files) {
 
 test('Windows 排除相对路径、项目依赖和网络共享，识别 npm 个人目录', () => {
   const dirs = cliDirectories('win32', {
-    Path: '.;\\\\host\\bin;C:\\app\\node_modules\\.bin;' + bin,
+    Path: '.;\\\\host\\bin;"C:\\app\\node_modules\\.bin";"' + bin + '"',
     APPDATA: win32.dirname(npm),
   }, 'C:\\Users\\示例')
   assert.ok(dirs.includes(bin) && dirs.includes(npm))
@@ -39,6 +39,15 @@ test('Windows 的 npm 启动脚本由 Node 直接执行，用户参数不进入�
   assert.deepEqual(resolveCli('meegle', args, [npm, bin], 'win32'), {file:node, args:[script, ...args]})
   assert.deepEqual(resolveCli('lark-cli', [], [npm, bin], 'win32'), {file:node, args:[lark]})
   assert.throws(() => resolveCli('meegle', [], [npm], 'win32'), { code: 'NO_NODE' })
+})
+
+test('Windows 缺少 Node 时继续查找独立 exe，忽略同名 npm 批处理', (t) => {
+  const entry = win32.join(npm, 'node_modules/@larksuite/cli/scripts/run.js')
+  const exe = win32.join(bin, 'lark-cli.exe')
+  const args = ['docs', '+fetch', '--doc', '示例 & 文本']
+  fixtures(t, [entry, win32.join(npm, 'lark-cli.cmd'), exe])
+  assert.deepEqual(resolveCli('lark-cli', args, [npm, bin], 'win32'), { file: exe, args })
+  assert.throws(() => resolveCli('lark-cli', args, [npm], 'win32'), { code: 'NO_NODE' })
 })
 
 test('Windows 支持独立程序，Orca 批处理只接收固定查询', (t) => {

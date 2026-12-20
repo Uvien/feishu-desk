@@ -64,7 +64,7 @@ lark-cli auth login --scope "docx:document:readonly wiki:node:retrieve"
 - **社区目录安装**　使用 Orca 的 Updates 页面。启用自动更新后，新版本仍有检查和等待时间。新增权限需要重新确认。
 - **Git URL 安装**　从版本标签安装后，运行 `orca plugin update zhongfenguai.feishu-desk` 跟进新版本，Linux 使用 `orca-ide`。指定完整提交号会固定版本。
 - **本地文件夹安装**　更新会重新复制原目录。先替换该目录的内容，再更新插件。若有上一版，可在 Installed 菜单选择 Roll back。
-- **从本地版迁移**　本地版和 GitHub 版使用不同的存储。先用发布 ZIP 解压后的内容更新本地版至支持迁移的版本，再在「环境检查 → 迁移本机数据」导出。保存好周报草稿，停用本地版，再从 GitHub 版预览并导入。核实数据前保留旧安装。已有星标、栏目、模板和派发记录按类别跳过，工作区关联按工作项跳过。流程分类另行配置。
+- **从本地版迁移**　本地版和 GitHub 版使用不同的存储。先用发布 ZIP 解压后的内容更新本地版至支持迁移的版本，再在「环境检查 → 迁移本机数据」导出。保存好周报草稿，停用本地版，再从 GitHub 版预览并导入。核实数据前保留旧安装。已有星标、栏目、模板和派发记录按类别跳过，工作区关联按工作项跳过。若写入中断，已写入的部分会保留，重新预览后可补齐缺项。流程分类另行配置。
 
 ## 数据与权限
 
@@ -74,7 +74,7 @@ lark-cli auth login --scope "docx:document:readonly wiki:node:retrieve"
 
 ## 开发
 
-从主分支检出代码，使用 Node.js 22.12+、Git、zip、unzip。测试使用合成数据，无需飞书账号。
+从主分支检出代码，使用 Node.js 22.12+、Git、zip、unzip、Bash、jq 和 sha256sum。测试使用合成数据，无需飞书账号。
 
 ```sh
 npm ci --ignore-scripts

@@ -9,9 +9,12 @@
 
     /** 展示可核对的命令，登录和安装都由本人在终端完成。 */
     function instructions(key, item) {
-      if (item.ok) return ''
+      if (item.ok || key === 'orca') return ''
+      if (item.message.includes('找不到 Node.js'))
+        return '<p class="hint">请先确认 Orca 能找到 Node.js，再重新检查。</p>'
+      if (/无法执行|检查超时/.test(item.message)) return ''
       const commands = []
-      const missing = item.message.includes('找不到 ')
+      const missing = item.message.includes(key === 'project' ? '找不到 meegle' : '找不到 lark-cli')
       if (key === 'project') {
         if (missing) commands.push('npm install -g @lark-project/meegle@1.0.1')
         commands.push('meegle auth login')
@@ -22,38 +25,55 @@
         commands.push('lark-cli auth login --scope "docx:document:readonly wiki:node:retrieve"')
       }
       if (!commands.length) return ''
-      const tip = key === 'docs' ? '仅首次配置应用时运行 config init。' : '选择你所在团队的飞书项目站点。'
+      const tip = (missing ? '安装前请确认终端可用 Node.js 和 npm。' : '') +
+        (key === 'docs' ? '仅首次配置应用时运行 config init。' : '选择你所在团队的飞书项目站点。')
       return '<details class="setup-instructions"' + (key === 'project' ? ' open' : '') +
         '><summary>在终端中连接</summary><p class="hint">按需运行以下命令。' + tip + '</p>' +
         commands.map(cmd => '<code>' + esc(cmd) + '</code>').join('') + '</details>'
     }
 
     async function diagnose() {
-      modal('环境检查', '<p class="hint">正在检查本机工具与登录状态…</p>', '', '', 'diagnostics')
-      const anchor = $('msg')
-      const result = await rpc('diagnostics')
-      if (!anchor.isConnected) return
+      modal('环境检查',
+        '<div id="setup-results" role="status"><p class="hint">正在检查本机工具与登录状态…</p></div>' +
+        '<div class="setup-actions"><button class="secondary" id="desk-rules">流程分类</button>' +
+        (demo ? '' : '<button class="secondary" id="desk-transfer">迁移本机数据</button>') + '</div>',
+        '<button class="secondary" data-wb="diagnostics" id="setup-retry" disabled>重新检查</button>' +
+        '<button class="primary" id="setup-finish">稍后连接</button>',
+        '本机检查不会启动 Agent 或修改飞书', 'diagnostics')
+      if (!demo) $('desk-transfer').onclick = transfer
+      $('desk-rules').onclick = loadRules
+      const results = $('setup-results')
+      const retry = $('setup-retry')
+      const finish = $('setup-finish')
+      finish.onclick = () => $('drawer').close()
+      let result
+      try {
+        result = await rpc('diagnostics')
+      } catch (err) {
+        results.innerHTML = '<p class="err">' + esc(err.message) + '</p>'
+        return
+      } finally {
+        retry.disabled = false
+      }
+      // 检查期间可关闭弹窗或进入设置，迟到的结果只属于原面板。
+      if (!results.isConnected) return
       const labels = { project:'飞书项目', docs:'飞书云文档 · 可选', orca:'Orca 与 Agent · 可选' }
       const rows = Object.entries(labels).map(([key,name]) => {
         const item = result[key]
         return '<div class="wb-probe"><span class="wb-state" data-state="' +
-          (item.ok ? 'done' : 'blocked') + '">' + (item.ok ? '通过' : '检查') +
+          (item.ok ? 'done' : 'blocked') + '">' + (item.ok ? '通过' : '待处理') +
           '</span><div><h3>' + name + '</h3><p class="hint">' + esc(item.message) +
           '</p>' + instructions(key,item) + '</div></div>'
       }).join('')
-      modal('环境检查', rows +
-          '<p class="hint">查待办只需飞书项目。读取文档还需要本人有原文权限。切换账号前请处理本机记录。</p>' +
-          '<div class="setup-actions"><button class="secondary" id="desk-rules">流程分类</button>' +
-          (demo ? '' : '<button class="secondary" id="desk-transfer">迁移本机数据</button>') + '</div>',
-        '<button class="secondary" data-wb="diagnostics">重新检查</button>' +
-        '<button class="primary" id="setup-finish">' + (result.project.ok ? '刷新待办' : '稍后连接') + '</button>',
-        '本机检查不会启动 Agent 或修改飞书', 'diagnostics')
-      $('setup-finish').onclick = () => {
+      results.innerHTML = '<p class="hint">查待办只需飞书项目。' +
+        (result.project.ok ? '可直接刷新待办。' : '在终端完成登录后，点「重新检查」。') + '</p>' + rows +
+        '<p class="hint">读取文档还需要本人有原文权限。切换账号前请处理本机记录。</p>'
+      if (!result.project.ok) return
+      finish.textContent = '刷新待办'
+      finish.onclick = () => {
         $('drawer').close()
-        if (result.project.ok) refresh()
+        refresh()
       }
-      if (!demo) $('desk-transfer').onclick = transfer
-      $('desk-rules').onclick = loadRules
     }
 
     /** 第二次点击再保存文件，保留桌面端所需的用户手势。 */

@@ -151,7 +151,7 @@
       `<div class="keys">${rows.map(([k, v]) => `<div><kbd>${k}</kbd>${v}</div>`).join('')}</div>
  <p class="hint">快捷键在需求台有焦点时生效。窄侧栏可用左上角返回，宽屏可同时查看待办和需求。</p><p class="hint">从 Orca 新标签页菜单打开「飞书需求台」可使用宽屏视图。星标仅保存在本机。</p><p class="hint">Bug 与星标可以叠加时间筛选。今日到期看截止日期，本周任务包含周一到周日间有排期的待办，选中日期可进一步查看。点击已选条件取消，点击全部清除快捷筛选。</p>`,
       '',
-      '飞书需求台   /   0.6.0',
+      '飞书需求台   /   0.6.1',
       'help',
     )
   }
@@ -195,6 +195,11 @@
     if (/story|需求/i.test(t)) return '需求'
     if (/task/i.test(t)) return '任务'
     return !t || /^[a-z\d_-]{8,}$/i.test(t) ? '工作项' : t
+  }
+  function typeBadge(type, size) {
+    const label = typeLabel(type)
+    const bug = label === '缺陷'
+    return `<span class="kind ${bug ? 'issue' : ''}">${icon(bug ? 'bug' : 'task', size)}${esc(label)}</span>`
   }
   function dayLabel(n, full = false) {
     const { year, month, date } = dayParts(n)
@@ -358,12 +363,10 @@
       ? blank('待办未同步', listError, true)
       : shown
           .map((i) => {
-            const t = typeLabel(i.type),
-              problem = t === '缺陷',
-              n = rows.indexOf(i)
+            const n = rows.indexOf(i)
             return `<div class="entry ${selected === i ? 'current' : ''}">
    <button class="row" aria-current="${selected === i}" data-do="row" data-index="${n}" title="${esc(i.title)}">
-   <span class="row-meta"><span class="kind ${problem ? 'issue' : ''}">${icon(problem ? 'bug' : 'task', 15)}${esc(t)}</span>
+   <span class="row-meta">${typeBadge(i.type, 15)}
    <span class="id">#${esc(i.id)}</span><span class="grow"></span>${deadline(i.due, true)}</span>
    <span class="row-title">${esc(i.title || '未命名工作项')}</span>
    <span class="row-meta bottom-meta">${stage(i.node || i.status)}${workbench?.badge(workbench.latest(i)) || ''}<span class="ellipsis project">${esc(i.projectName || '飞书项目')}</span></span>
@@ -413,6 +416,7 @@
     if (!append && !rows.length) {
       listError = ''
       $('rows').innerHTML = skeleton()
+      workbench.render()
     }
     try {
       const [resp, saved] = await Promise.all([
@@ -544,8 +548,6 @@
       projectName: item.projectName || selected?.projectName,
       node: item.node || selected?.node,
     }
-    const t = typeLabel(i.type),
-      problem = t === '缺陷'
     const description = String(i.description || '')
       .replace(/<!--[^<>]*-->/g, '')
       .trim()
@@ -559,7 +561,7 @@
  <div class="vr"></div>${next}</div>
  <div class="outside line" id="outside" hidden>当前工作项不在筛选结果中<div class="grow"></div><button class="smallbtn" data-do="reset">清除筛选</button></div>
  <div class="subject">
-  <div class="line subject-meta"><span class="kind ${problem ? 'issue' : ''}">${icon(problem ? 'bug' : 'task', 16)}${esc(t)}</span>${stage(i.status || i.node)}</div>
+  <div class="line subject-meta">${typeBadge(i.type, 16)}${stage(i.status || i.node)}</div>
   <h2>${esc(i.title || '未命名工作项')}</h2>
   <div class="properties">
   ${i.node && i.node !== i.status ? '<div><small>当前节点</small><span>' + esc(i.node) + '</span></div>' : ''}
@@ -1091,31 +1093,46 @@
     meta: () => ({ total, loading: loading || (!syncAt && !listError), error: listError }),
     views,stage,deadline,pin:toggleStar,loadMore:()=>load(true),
     reloadTasks: () => load(),
-    loadRules: async () => {
-      const anchor = $('msg')
+    loadRules: async ({ currentTarget: button }) => {
+      button.disabled = true
+      button.textContent = '读取中…'
       try {
         const settings = await rpc('rules')
-        if (!anchor.isConnected) return
+        if (!button.isConnected || !drawer.open) return
         modal('流程分类',
-          '<p class="hint">按行填写团队使用的名称，补充默认分类。忽略大小写，清空后恢复默认。</p>' +
+          '<p class="hint">每行填写一个名称，补充默认分类。每类最多 32 行，每行最多 128 字。忽略大小写，清空后恢复默认。</p>' +
           '<label>开发中的节点或状态<textarea rows="4" id="stage-names" class="setup-rule" placeholder="In Progress"></textarea></label>' +
           '<label>缺陷类型标识<textarea rows="3" id="bug-names" class="setup-rule" placeholder="Incident"></textarea></label>',
           '<button class="primary" id="save-rules">保存分类</button>', '', 'rules')
-        $('stage-names').value = settings.developing.join('\n')
-        $('bug-names').value = settings.bugs.join('\n')
+        const stages = $('stage-names'), bugs = $('bug-names')
+        stages.value = settings.developing.join('\n')
+        bugs.value = settings.bugs.join('\n')
+        stages.focus()
         const save = $('save-rules')
         save.onclick = async () => {
-          save.disabled = true
-          const lines = id => $(id).value.split('\n').map(s => s.trim()).filter(Boolean)
+          save.disabled = stages.readOnly = bugs.readOnly = true
+          const lines = field => field.value.split('\n').map(s => s.trim()).filter(Boolean)
           try {
-            const rules = await rpc('rules',{ developing: lines('stage-names'), bugs: lines('bug-names') })
+            const rules = await rpc('rules',{ developing: lines(stages), bugs: lines(bugs) })
             window.DeskPlanner.configure(rules)
             if (save.isConnected) drawer.close()
             renderList()
+            // 只更新类型，保留已展开的描述、文档勾选和阅读位置。
+            const badge = $('detail').querySelector('.subject-meta .kind')
+            if (data && badge) badge.outerHTML = typeBadge(data.item.type, 16)
             workbench.render()
-          } catch (err) { notice(err.message) } finally { save.disabled = false }
+          } catch (err) {
+            if (save.isConnected && drawer.open) notice(err.message)
+          } finally {
+            save.disabled = stages.readOnly = bugs.readOnly = false
+          }
         }
-      } catch (err) { notice(err.message) }
+      } catch (err) {
+        if (button.isConnected && drawer.open) notice(err.message)
+      } finally {
+        button.disabled = false
+        button.textContent = '流程分类'
+      }
     },
     createView: () => views.create(),
     open: (ref) => {

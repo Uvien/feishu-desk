@@ -68,13 +68,29 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           npm run build
-          npm run release:tag -- "$TAG"
+          node scripts/prepare-tag.mjs "$TAG"
       - name: 发布锁定版本及校验和
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          git push origin "refs/tags/$TAG"
+          set -euo pipefail
           cd dist
-          mv feishu-desk.zip "feishu-desk-$TAG.zip"
-          sha256sum "feishu-desk-$TAG.zip" > SHA256SUMS
-          gh release create "$TAG" "feishu-desk-$TAG.zip" SHA256SUMS --verify-tag --title "Feishu Desk $TAG" --notes-file ../CHANGELOG.md
+          archive="feishu-desk-$TAG.zip"
+          mv feishu-desk.zip "$archive"
+          sha256sum "$archive" > SHA256SUMS
+
+          # 查询失败时停止，避免把网络或权限错误当成首次发布。
+          draft=$(gh api --paginate 'repos/{owner}/{repo}/releases?per_page=100' |
+            jq -r --arg tag "$TAG" '.[] | select(.tag_name == $tag) | .draft')
+          if [[ -z "$draft" ]]; then
+            git push origin "refs/tags/$TAG"
+            gh release create "$TAG" "$archive" SHA256SUMS --verify-tag --title "Feishu Desk $TAG" --notes-file ../CHANGELOG.md
+          elif [[ "$draft" == false ]]; then
+            gh release download "$TAG" --pattern "$archive" --pattern SHA256SUMS --dir published
+            cmp "$archive" "published/$archive"
+            cmp SHA256SUMS published/SHA256SUMS
+            echo "$TAG 已发布，安装包与校验和一致"
+          else
+            echo "::error::$TAG 存在发布草稿或重复记录，请核对后重试"
+            exit 1
+          fi

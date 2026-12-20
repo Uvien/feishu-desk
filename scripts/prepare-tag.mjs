@@ -7,7 +7,8 @@ const root = fileURLToPath(new URL('../', import.meta.url))
 const git = (...args) => execFileSync('git', args, { cwd:root, encoding:'utf8' }).trimEnd()
 const { version } = JSON.parse(readFileSync(join(root, 'orca-plugin.json')))
 const tag = 'v' + version
-if (!/^v\d+\.\d+\.\d+$/.test(tag) || (process.argv[2] && process.argv[2] !== tag)) {
+const args = process.argv.slice(2)
+if (!/^v\d+\.\d+\.\d+$/.test(tag) || args.length > 1 || (args.length && args[0] !== tag)) {
   throw new Error('目标版本与清单不一致')
 }
 if (git('branch', '--show-current') !== 'main' || git('status', '--porcelain')) {
@@ -27,13 +28,14 @@ const expected = files.map((path,i) => '100644 blob ' + hashes[i] + '\t' + relat
 const actual = git('ls-tree','-rz',tree).split('\0').filter(Boolean).sort()
 if (expected.join('\0') !== actual.join('\0')) throw new Error('发布目录和源文件不一致')
 
-const tags = git('tag','--list','v*','--sort=-version:refname').split('\n').filter(t => /^v\d+\.\d+\.\d+$/.test(t))
-if (tags.includes(tag)) {
-  if (git('rev-parse', tag + '^{tree}') !== tree) throw new Error('已发布的标签不可覆盖，请递增版本')
+// 只允许重试最新版本，避免回退 main 后重新发布历史版本。
+const latest = git('tag', '--list', 'v*', '--sort=-version:refname').split('\n').find(t => /^v\d+\.\d+\.\d+$/.test(t))
+if (latest === tag) {
+  if (git('rev-parse', 'refs/tags/' + tag + '^{tree}') !== tree) throw new Error('已发布的标签不可覆盖，请递增版本')
   console.log(tag, '内容一致，保留原标签')
 } else {
-  if (tags.length && tag.localeCompare(tags[0],'en',{numeric:true}) <= 0) throw new Error('版本必须递增')
-  const parents = tags.length ? ['-p',git('rev-parse',tags[0]+'^{commit}')] : []
+  if (latest && tag.localeCompare(latest, 'en', { numeric: true }) <= 0) throw new Error('版本必须递增')
+  const parents = latest ? ['-p', git('rev-parse', 'refs/tags/' + latest + '^{commit}')] : []
   const message = 'Feishu Desk ' + tag + '\n\nSource: ' + source
   const commit = git('commit-tree',tree,...parents,'-m',message)
   git('tag','-a',tag,'-m',message,commit)

@@ -243,7 +243,8 @@
       if (!b || b.disabled) return
       const [cmd, id] = b.dataset.wb.split(':')
       const r = records.find((t) => t.uid === id)
-      b.disabled = true
+      // 检查弹窗有独立的重试按钮，关闭后应能立即重新打开。
+      if (cmd !== 'diagnostics') b.disabled = true
       try {
         if (cmd === 'page') navigate(id)
         if (cmd === 'state') {

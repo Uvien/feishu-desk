@@ -304,6 +304,7 @@
   font: 12px var(--mono);
 }
 .wb-probe {
+  align-items: flex-start;
   border-bottom: 1px solid var(--line);
   padding: 11px 0;
   margin-bottom: 10px;
@@ -455,6 +456,10 @@
 }
 
 .wb-probe > div { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 390px) {
+  .wb-probe { display: block; }
+  .wb-probe .wb-state { float: right; margin-left: 6px; }
+}
 .setup-instructions { margin-block: 8px; }
 .setup-instructions summary { cursor: pointer; color: var(--accent); font-size: 13px; }
 .setup-instructions code {
@@ -470,3 +475,5 @@
 }
 .setup-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 14px 0; }
 #transfer-text, .setup-rule { width: 100%; resize: vertical; }
+#drawer[data-kind='rules'] label { display: block; margin-top: 14px; }
+.setup-rule { display: block; margin-top: 5px; }

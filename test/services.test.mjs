@@ -4,7 +4,7 @@ import childProcess, { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
 import os, { homedir } from 'node:os'
-import { basename, delimiter, isAbsolute } from 'node:path'
+import { posix, win32 } from 'node:path'
 import { createServices, diagnostics, runCli } from '../src/services.mjs'
 
 // 在测试进程内模拟从 Finder 启动的精简环境，不继承本机账号或配对信息。
@@ -16,7 +16,7 @@ test.beforeEach((t) => {
   })
   process.env = {
     HOME: '/sample/home',
-    PATH: ['', '.', 'relative', process.cwd(), '/sample/node_modules/.bin', '/usr/bin', '/bin'].join(delimiter),
+    PATH: ['', '.', 'relative', process.cwd(), '/sample/node_modules/.bin', '/usr/bin', '/bin'].join(posix.delimiter),
     BASH_ENV: '/sample/script',
     ENV: '/sample/script',
     ORCA_CLI_COMMAND: '/sample/program',
@@ -30,25 +30,27 @@ test.beforeEach((t) => {
 
 /** 同步 ESM 命名导入，并在每个用例结束时恢复。只记录合成参数和安全检查结果。 */
 function mockCli(t) {
+  const { basename, delimiter, isAbsolute } = process.platform === 'win32' ? win32 : posix
   const state = { calls: [], files: [], available: true, error: null, stdout: '{"ok":true}', stderr: '' }
   t.after(() => {
     t.mock.restoreAll()
     syncBuiltinESMExports()
   })
-  t.mock.method(os, 'homedir', () => '/sample/home')
+  t.mock.method(os, 'homedir', () => process.env.HOME)
   t.mock.method(fs, 'realpathSync', (file) => {
     if (file === '/sample/home/.local/bin/node') return '/sample/node/bin/node'
     throw new Error('未安装')
   })
   t.mock.method(fs, 'readdirSync', (path) => {
-    if (path.endsWith('/.nvm/versions/node')) return ['v22.9.0', 'v22.10.0', '../bin', 'v23.0.0:relative']
+    if (path.endsWith('/.nvm/versions/node')) return state.versions ?? ['v22.9.0', 'v22.10.0', '../bin', 'v23.0.0:relative']
     if (path.endsWith('/Application Support/fnm/node-versions')) return ['v22.12.0']
     throw new Error('未安装')
   })
   t.mock.method(fs, 'statSync', (file) => ({ isFile: () => file !== state.directory }))
   t.mock.method(fs, 'accessSync', (file, mode) => {
     if (file === state.denied) throw Object.assign(new Error('不可执行'), { code: 'EACCES' })
-    if (!state.available || (state.installed && !state.installed.includes(file)) || mode !== fs.constants.X_OK)
+    const expected = /\.(js|cmd)$/.test(file) ? fs.constants.R_OK : fs.constants.X_OK
+    if (!state.available || (state.installed && !state.installed.includes(file)) || mode !== expected)
       throw new Error('未安装')
   })
   const stub = t.mock.method(childProcess, 'execFile', (file, args, options, done) => {
@@ -66,7 +68,7 @@ function mockCli(t) {
       sanitized: [
         'BASH_ENV', 'ENV', 'ORCA_CLI_COMMAND', 'ORCA_ENVIRONMENT', 'ORCA_PAIRING_CODE', 'ORCA_REMOTE_PAIRING',
         'NODE_PATH', 'NODE_OPTIONS', 'FEISHU_BOT_APP_SECRET',
-      ].every((name) => !Object.hasOwn(env, name)),
+      ].every((name) => !Object.keys(env).some((key) => key.toUpperCase() === name)),
     })
     const response = state.replies
       ? JSON.stringify(state.replies[args.slice(0, 2).join(' ')] ?? state.replies[basename(file)])
@@ -279,7 +281,7 @@ test('Mac 图形环境补齐 Node 链接目标、版本目录、用户安装路�
   ]
   await diagnostics()
   assert.deepEqual(cli.files, cli.installed.slice(2))
-  assert.ok(cli.dirs.every(isAbsolute))
+  assert.ok(cli.dirs.every(posix.isAbsolute))
   assert.ok(!cli.dirs.includes(process.cwd()))
   assert.ok(!cli.dirs.some((dir) => dir.includes('/node_modules/.bin')))
   assert.ok(!cli.dirs.some((dir) => dir.includes('v23.0.0')))
@@ -384,4 +386,63 @@ test('安装不完整、Node 缺失和超时分别给出处理建议', async (t)
   assert.match((await diagnostics()).docs.message, /Node\.js/)
   cli.error = { killed: true }
   assert.match((await diagnostics()).orca.message, /超时/)
+})
+
+test('macOS 未找到工具后直接重试可发现新安装的 Node 版本目录', async (t) => {
+  const cli = mockCli(t)
+  cli.versions = []
+  cli.installed = ['/usr/bin/orca', '/usr/bin/lark-cli']
+  cli.replies = ready
+  assert.match((await diagnostics()).project.message, /找不到 meegle/)
+  assert.deepEqual(cli.files, ['/usr/bin/lark-cli', '/usr/bin/orca'])
+  cli.versions.push('v22.15.0')
+  cli.installed.push('/sample/home/.nvm/versions/node/v22.15.0/bin/meegle')
+  assert.deepEqual(await runCli('meegle', ['auth', 'status']), ready.meegle)
+  assert.equal(cli.files.at(-1), cli.installed.at(-1))
+  assert.equal(cli.calls.length, 3)
+})
+
+test('脚本缺少 Node 时不自动重放命令，重试时刷新子进程 PATH', async (t) => {
+  const cli = mockCli(t)
+  cli.versions = []
+  cli.error = { code: 127 }
+  cli.stderr = '/usr/bin/env: ‘node’: No such file or directory'
+  await assert.rejects(runCli('meegle', ['auth', 'status']), { code: 'NO_NODE' })
+  assert.equal(cli.calls.length, 1)
+  cli.error = null
+  cli.versions.push('v22.16.0')
+  await runCli('meegle', ['auth', 'status'])
+  assert.ok(cli.dirs.includes('/sample/home/.nvm/versions/node/v22.16.0/bin'))
+})
+
+test('Linux 自检和故障提示都使用 orca-ide', async (t) => {
+  Object.defineProperty(process, 'platform', { value: 'linux' })
+  const cli = mockCli(t)
+  cli.installed = ['/usr/bin/orca']
+  assert.match((await diagnostics()).orca.message, /找不到 orca-ide/)
+  assert.deepEqual(cli.files, [])
+  cli.installed.push('/usr/bin/orca-ide')
+  cli.error = { code: 1 }
+  assert.match((await diagnostics()).orca.message, /orca-ide agent installed --json/)
+  assert.deepEqual(cli.files, ['/usr/bin/orca-ide'])
+})
+
+test('Windows 自检隔离混写环境变量，独立程序、npm 和 Orca 启动器均使用独立参数', async (t) => {
+  Object.defineProperty(process, 'platform', { value: 'win32' })
+  process.env = {
+    HOME: 'C:\\用户', Path: 'C:\\工具;C:\\Program Files\\nodejs', APPDATA: 'C:\\用户\\Roaming',
+    LOCALAPPDATA: 'C:\\用户\\Local', Node_Options: '示例', Orca_Cli_Command: '示例', Feishu_Bot_App_Secret: '示例',
+  }
+  const cli = mockCli(t)
+  const entry = 'C:\\用户\\Roaming\\npm\\node_modules\\@larksuite\\cli\\scripts\\run.js'
+  const launcher = 'C:\\用户\\Local\\Programs\\Orca\\resources\\bin\\orca.cmd'
+  cli.installed = ['C:\\工具\\meegle.exe', entry, launcher]
+  assert.match((await diagnostics()).docs.message, /Node\.js/)
+  cli.installed.push('C:\\Program Files\\nodejs\\node.exe')
+  await diagnostics()
+  assert.deepEqual(cli.files.slice(-3), [cli.installed[0], cli.installed[3], 'C:\\Windows\\System32\\cmd.exe'])
+  assert.deepEqual(cli.calls.at(-2).args, [entry, 'auth', 'status', '--json'])
+  assert.deepEqual(cli.calls.at(-1).args, ['/d', '/s', '/c', '""' + launcher + '" agent installed --json"'])
+  assert.ok(cli.dirs.includes('C:\\Program Files\\nodejs'))
+  assert.ok(cli.calls.every((call) => call.shell === false && call.absolute && call.sanitized))
 })

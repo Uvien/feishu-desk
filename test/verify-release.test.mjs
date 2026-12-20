@@ -235,3 +235,18 @@ test('阻止硬编码凭据、个人路径和飞书链接，日志不回显命�
     assert.ok(!output.includes(marker))
   }
 })
+
+test('ZIP 不能在中央目录之外夹带未登记的本地文件', (t) => {
+  const { root, zip, pack, reject } = fixture(t)
+  pack('ui/app.js', 'orca-plugin.json', 'assets/icon.png', 'ui/index.html', 'ui/style.css', 'src/worker.mjs')
+  const bytes = readFileSync(zip)
+  const end = bytes.length - 22
+  const start = bytes.readUInt32LE(end + 16)
+  const size = 30 + bytes.readUInt16LE(26) + bytes.readUInt16LE(28) + bytes.readUInt32LE(18)
+  const hidden = Buffer.from(bytes.subarray(0, size))
+  hidden.write('ui/new.js', 30)
+  const changed = Buffer.concat([bytes.subarray(0, start), hidden, bytes.subarray(start)])
+  changed.writeUInt32LE(start + size, end + size + 16)
+  writeFileSync(zip, changed)
+  reject(/ZIP/, root, zip)
+})

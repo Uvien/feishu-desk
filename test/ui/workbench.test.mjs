@@ -7,6 +7,114 @@ const browser = await chromium.launch({
 })
 const url = new URL('../../dist/preview.html', import.meta.url).href
 
+/** 首屏请求前模拟工具状态，分类读写仍走离线预览的存储。 */
+function firstUse() {
+  const state = window.setupTest = { mode: 'missing', loads: 0 }
+  const item = { id: '101', projectKey: 'example', title: '示例工作项', type: 'Incident', node: 'In Progress' }
+  let demo
+  Object.defineProperty(window, 'deskDemo', {
+    set(fn) { demo = fn },
+    get() { return request },
+  })
+  async function request(name, input) {
+    if (name === 'activity') return []
+    if (name === 'list') {
+      state.loads++
+      if (state.mode !== 'ready') throw new Error('找不到 meegle，请检查 CLI 安装和 PATH。')
+      return { items: [item], total: 1, hasMore: false }
+    }
+    if (name === 'detail') return { item, links: [] }
+    if (name === 'rules' && state.failRead && !input.developing) throw new Error('读取分类失败。')
+    if (name === 'rules' && input.developing && state.failSave) throw new Error('保存失败，请重试。')
+    if (name !== 'diagnostics') return demo(name, input)
+    if (state.mode === 'error') throw new Error('检查服务暂不可用')
+    if (state.mode === 'pending') await new Promise(resolve => { state.resume = resolve })
+    const messages = {
+      missing: '找不到 meegle，请检查安装路径并重启 Orca。',
+      node: '找不到 Node.js，请检查安装路径并重启 Orca。',
+      login: '飞书项目未登录或已过期，请运行 meegle auth login。',
+      ready: '飞书项目已登录。',
+    }
+    return {
+      project: { ok: state.mode === 'ready', message: messages[state.mode] },
+      docs: { ok: false, message: '找不到 lark-cli，请检查安装路径并重启 Orca。' },
+      orca: { ok: false, message: '未找到可用的 Agent。' },
+    }
+  }
+}
+
+async function checkSetup(p, show) {
+  await p.setViewportSize({ width: 320, height: 480 })
+  await p.addInitScript(firstUse)
+  await p.reload()
+  await p.click('.td-notice [data-wb="diagnostics"]')
+  const project = p.locator('.wb-probe').first()
+  const retry = async mode => {
+    await p.evaluate(value => { window.setupTest.mode = value }, mode)
+    await p.click('#setup-retry')
+  }
+  assert.match(await project.innerText(), /npm install -g @lark-project\/meegle/)
+  await p.locator('.wb-probe summary').last().click()
+  assert.match(await p.innerText('#drawer'), /lark-cli config init/)
+  await show('missing')
+  await retry('node')
+  assert.match(await project.innerText(), /Node\.js/)
+  assert.equal(await project.locator('code').count(), 0)
+  await retry('login')
+  assert.deepEqual(await project.locator('code').allTextContents(), ['meegle auth login'])
+  await p.click('#setup-finish')
+  assert.equal(await p.evaluate(() => window.setupTest.loads), 1)
+
+  await p.evaluate(() => { window.setupTest.mode = 'pending' })
+  await p.click('#diagnose')
+  assert.equal(await p.isDisabled('#setup-retry'), true)
+  await p.keyboard.press('Escape')
+  await p.evaluate(() => { window.setupTest.mode = 'error' })
+  await p.click('#diagnose')
+  assert.match(await p.innerText('#drawer'), /检查服务暂不可用/)
+  assert.doesNotMatch(await p.innerText('#drawer'), /正在检查/)
+  await retry('ready')
+  assert.equal(await p.locator('.wb-probe [data-state="done"]').count(), 1)
+  assert.equal(await p.innerText('#setup-finish'), '刷新待办')
+  await p.click('#setup-finish')
+  await p.click('.td-row .td-main')
+  await p.waitForSelector('#detail .subject-meta')
+  assert.equal(await p.evaluate(() => window.setupTest.loads), 2)
+
+  await p.click('#diagnose')
+  await p.evaluate(() => { window.setupTest.failRead = true })
+  await p.click('#desk-rules')
+  assert.match(await p.innerText('#msg'), /读取分类失败/)
+  await p.evaluate(() => { window.setupTest.failRead = false })
+  await p.click('#desk-rules')
+  await p.evaluate(() => {
+    window.setupTest.resume()
+    window.setupTest.failSave = true
+  })
+  await p.fill('#stage-names', '  in progress  \n\n')
+  await p.fill('#bug-names', 'INCIDENT')
+  await show('rules')
+  await p.click('#save-rules')
+  assert.match(await p.innerText('#msg'), /保存失败/)
+  assert.equal(await p.inputValue('#bug-names'), 'INCIDENT')
+  await p.evaluate(() => { window.setupTest.failSave = false })
+  await p.click('#save-rules')
+  assert.equal(await p.innerText('#detail .subject-meta .kind'), '缺陷')
+  await p.click('[data-wb="page:overview"]')
+  await p.click('[data-wb="group:doing"]')
+  assert.equal(await p.innerText('.row .kind'), '缺陷')
+  await p.click('#diagnose')
+  await p.click('#desk-rules')
+  assert.equal(await p.inputValue('#stage-names'), 'in progress')
+  await p.fill('#stage-names', '')
+  await p.fill('#bug-names', '')
+  await p.click('#save-rules')
+  assert.equal(await p.locator('.row').count(), 0)
+  await p.click('[data-value="all"]')
+  assert.equal(await p.locator('.row .kind.issue').count(), 0)
+  assert.equal(await p.locator('.row').count(), 1)
+}
+
 try {
   for (const width of [1440, 980, 604, 390, 320]) {
     const p = await browser.newPage({
@@ -30,13 +138,20 @@ try {
       const bad = await p.evaluate(() =>
         [
           ...document.querySelectorAll(
-            'body,main,header,.wb-screen,.wb-grid,.wb-row,#desk-tabs,.wb-panel,.wb-summary,.wb-page,.dw-page,.dw-layout,.dw-bar,.dv-form,.appbar,.wb-heading,#customViews,dialog[open],dialog[open] .scroll',
+            'body,main,header,.wb-screen,.wb-grid,.wb-row,#desk-tabs,.wb-panel,.wb-summary,.wb-page,.dw-page,.dw-layout,.dw-bar,.dv-form,.appbar,.wb-heading,#customViews,dialog[open],dialog[open] .scroll,.wb-probe,.setup-instructions code,.setup-rule,.foot',
           ),
         ]
           .filter((el) => el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 2)
           .map((el) => [el.id || el.className, el.scrollWidth, el.clientWidth]),
       )
       assert.deepEqual(bad, [], name + ' 横向溢出 ' + width)
+      const covered = await p.locator('#drawer[open] .foot button').evaluateAll(buttons =>
+        buttons.filter(button => {
+          const { x, y, width, height } = button.getBoundingClientRect()
+          return !button.contains(document.elementFromPoint(x + width / 2, y + height / 2))
+        }).map(button => button.innerText),
+      )
+      assert.deepEqual(covered, [], name + ' 底部按钮被遮挡 ' + width)
       if (width === 1440 || width === 390)
         await p.screenshot({ path: 'dist/preview-' + name + '-' + width + '.png' })
     }
@@ -97,6 +212,7 @@ try {
       await p.click('#theme')
       await show('dark-home')
     }
+    if (width === 320) await checkSetup(p, show)
     assert.deepEqual(errors, [])
     console.log('工作台交互通过', width)
     await p.close()

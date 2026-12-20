@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
-import { cliDirectories, resolveCli } from './platform.mjs'
+import { cliDirectories, cliName, resolveCli } from './platform.mjs'
 import { homedir } from 'node:os'
-import { delimiter } from 'node:path'
+import { posix, win32 } from 'node:path'
 import { createMeegle } from './meegle.mjs'
 import { createDocuments } from './documents.mjs'
 
@@ -23,7 +23,12 @@ const allowed = [
   ['lark-cli', 'docs', '+fetch', '--as', 'user', '--doc', null, '--doc-format', 'markdown', '--format', 'json'],
 ]
 
-let directories
+const blockedEnv = new Set([
+  'ORCA_CLI_COMMAND', 'ORCA_ENVIRONMENT', 'ORCA_PAIRING_CODE', 'ORCA_REMOTE_PAIRING',
+  'BASH_ENV', 'ENV', 'NODE_OPTIONS', 'NODE_PATH', 'FEISHU_BOT_APP_SECRET',
+])
+
+const directories = new Map()
 
 function remoteOrca() {
   const { ORCA_ENVIRONMENT, ORCA_PAIRING_CODE, ORCA_REMOTE_PAIRING } = process.env
@@ -45,27 +50,27 @@ export async function runCli(program, args) {
     throw new Error('命令无效')
   if (program === 'orca' && remoteOrca()) throw new Error('请先切换到本机 Orca。')
 
-  const dirs = (directories ??= cliDirectories())
-  const command = resolveCli(program, argv.slice(1), dirs)
+  const dirs = directories.get(program) ?? cliDirectories()
+  let command
+  try {
+    command = resolveCli(program, argv.slice(1), dirs)
+  } catch (error) {
+    directories.delete(program)
+    throw error
+  }
+  directories.set(program, dirs)
+  const windows = process.platform === 'win32'
   const env = {
     ...process.env,
-    PATH: dirs.join(delimiter),
+    PATH: dirs.join(windows ? win32.delimiter : posix.delimiter),
     LARKSUITE_CLI_NO_UPDATE_NOTIFIER: '1',
     LARKSUITE_CLI_NO_SKILLS_NOTIFIER: '1',
   }
-  // Orca 启动器可按环境变量转交给其他程序，禁止重定向和自动加载脚本。
-  if (process.platform === 'win32') {
-    for (const key of Object.keys(env)) if (key !== 'PATH' && key.toUpperCase() === 'PATH') delete env[key]
+  // Windows 子进程按大小写不敏感的键读取变量，复制后的 JS 对象仍区分大小写。
+  for (const key of Object.keys(env)) {
+    const name = windows ? key.toUpperCase() : key
+    if (blockedEnv.has(name) || (name === 'PATH' && key !== name)) delete env[key]
   }
-  delete env.ORCA_CLI_COMMAND
-  delete env.ORCA_ENVIRONMENT
-  delete env.ORCA_PAIRING_CODE
-  delete env.ORCA_REMOTE_PAIRING
-  delete env.BASH_ENV
-  delete env.ENV
-  delete env.NODE_OPTIONS
-  delete env.NODE_PATH
-  delete env.FEISHU_BOT_APP_SECRET
   return new Promise((resolve, reject) => {
     execFile(
       command.file,
@@ -80,6 +85,7 @@ export async function runCli(program, args) {
               : 'CLI 未能完成请求'
           let code = err.code ?? (err.killed ? 'ETIMEDOUT' : null)
           if (code === 127 && /env:.*node.*(?:no such file|not found)/i.test(stderr)) code = 'NO_NODE'
+          if (code === 'NO_NODE' || code === 'ENOENT') directories.delete(program)
           reject(Object.assign(new Error(category), { code }))
           return
         }
@@ -98,9 +104,13 @@ const fail = (message) => ({ ok: false, message })
 
 /** 独立检查本机登录态和 Agent 名单，结果只含固定文案，不访问工作项或文档。 */
 export async function diagnostics(run = runCli) {
-  // 用户可能刚安装了依赖，重新检查时应重新发现工具目录。
-  if (run === runCli) directories = undefined
+  // 自检共用一次扫描，缺少依赖的工具在下次调用时单独重新发现。
+  if (run === runCli) {
+    const dirs = cliDirectories()
+    for (const [program] of [PROJECT_STATUS, DOCS_STATUS, INSTALLED]) directories.set(program, dirs)
+  }
   async function check([program, ...args], inspect) {
+    const name = cliName(program)
     if (program === 'orca' && remoteOrca()) return fail('请切换到本机 Orca 后重试。')
     try {
       const reply = await run(program, args)
@@ -115,12 +125,12 @@ export async function diagnostics(run = runCli) {
       )
       if (!failed) return inspect(data)
     } catch (error) {
-      if (error?.code === 'ENOENT') return fail(`找不到 ${program}，请检查安装路径并重启 Orca。`)
-      if (error?.code === 'EACCES') return fail(`无法执行 ${program}，请检查安装和执行权限。`)
+      if (error?.code === 'ENOENT') return fail(`找不到 ${name}，请检查安装路径并重启 Orca。`)
+      if (error?.code === 'EACCES') return fail(`无法执行 ${name}，请检查安装和执行权限。`)
       if (error?.code === 'NO_NODE') return fail('找不到 Node.js，请检查安装路径并重启 Orca。')
-      if (error?.code === 'ETIMEDOUT') return fail(`${program} 检查超时，请稍后重试。`)
+      if (error?.code === 'ETIMEDOUT') return fail(`${name} 检查超时，请稍后重试。`)
     }
-    if (program === 'orca') return fail('请打开本机 Orca，并在终端检查 orca agent installed --json。')
+    if (program === 'orca') return fail(`请打开本机 Orca，并在终端检查 ${name} agent installed --json。`)
     if (program === 'lark-cli') return fail('请检查 lark-cli auth status --json，首次使用先运行 lark-cli config init。')
     return fail('请在终端运行 meegle auth status --format json 检查项目登录。')
   }
