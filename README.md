@@ -1,5 +1,7 @@
 # 飞书需求台 · Feishu Desk
 
+作者 `Uvien`
+
 在 Orca 查看飞书项目待办、阅读关联云文档，再把选中的需求和资料交给本机 Agent。适合用飞书项目（Meegle）管理工作的团队。也可以只用它看排期、整理周报。
 
 Feishu Desk is an independent Orca community plugin for Meegle tasks, Feishu documents and local coding agents. The interface is in Simplified Chinese.
@@ -8,12 +10,12 @@ Feishu Desk is an independent Orca community plugin for Meegle tasks, Feishu doc
 
 ## 安装
 
-使用 Orca 1.4.313 或更高版本，打开 **Settings → Plugins**。首次使用先启用插件功能。社区目录收录后，可以搜索「飞书需求台」，核对发布者 `zhongfenguai`。
+使用 Orca 1.4.313 或更高版本，打开 **Settings → Plugins**。首次使用先启用插件功能。社区目录收录后，可以搜索「飞书需求台」，核对发布者 `uvien` 和插件标识 `uvien.feishu-desk`。
 
 **直接从 GitHub 安装**　选择 **Add plugin → From a Git URL**，粘贴下面的地址。需要本机 Git 能访问 GitHub。
 
 ```text
-https://github.com/zhongfenguai/feishu-desk.git
+https://github.com/Uvien/feishu-desk.git
 ```
 
 确认版本、来源和访问权限，再点 Install。插件为 `trusted-worker`，能以你的系统账户权限运行本机代码。只在信任来源时授权。
@@ -61,8 +63,10 @@ lark-cli auth login --scope "docx:document:readonly wiki:node:retrieve"
 
 ## 更新与数据迁移
 
+**已在 0.6.2 之前安装的用户**　先核对 Orca 中的插件标识。如果之前的发布者不同，请保留旧安装，在旧版的「环境检查 → 迁移本机数据」中导出，再停用旧版并从上方地址安装。新版预览并导入后，重新打开工作台，核对星标、栏目、模板和工作区关联。两个发布者的本地数据相互独立。
+
 - **社区目录安装**　使用 Orca 的 Updates 页面。启用自动更新后，新版本仍有检查和等待时间。新增权限需要重新确认。
-- **Git URL 安装**　从版本标签安装后，运行 `orca plugin update zhongfenguai.feishu-desk` 跟进新版本，Linux 使用 `orca-ide`。指定完整提交号会固定版本。
+- **Git URL 安装**　从版本标签安装后，运行 `orca plugin update uvien.feishu-desk` 跟进新版本，Linux 使用 `orca-ide`。指定完整提交号会固定版本。
 - **本地文件夹安装**　更新会重新复制原目录。先替换该目录的内容，再更新插件。若有上一版，可在 Installed 菜单选择 Roll back。
 - **从本地版迁移**　本地版和 GitHub 版使用不同的存储。先用发布 ZIP 解压后的内容更新本地版至支持迁移的版本，再在「环境检查 → 迁移本机数据」导出。保存好周报草稿，停用本地版，再从 GitHub 版预览并导入。核实数据前保留旧安装。已有星标、栏目、模板和派发记录按类别跳过，工作区关联按工作项跳过。若写入中断，已写入的部分会保留，重新预览后可补齐缺项。流程分类另行配置。
 
