@@ -6,7 +6,7 @@ import { openDesk } from '../scripts/open-desk.mjs'
 
 const { contributes } = JSON.parse(readFileSync(new URL('../orca-plugin.json', import.meta.url)))
 const editor = contributes.customEditors.find((item) => item.id === 'desk-tab')
-const key = 'zhongfenguai.feishu-desk'
+const key = 'uvien.feishu-desk'
 const home = resolve('示例 目录')
 const dir = join(home, '.feishu-desk-launcher')
 const file = join(dir, '飞书需求台')

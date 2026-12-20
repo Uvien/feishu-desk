@@ -49,7 +49,7 @@ export function openDesk(args, { home = homedir(), disk = fs, spawn = spawnSync 
   const { values } = parseArgs({
     args,
     options: {
-      plugin: { type: 'string', default: 'zhongfenguai.feishu-desk' },
+      plugin: { type: 'string', default: 'uvien.feishu-desk' },
       'prepare-only': { type: 'boolean' },
       'dry-run': { type: 'boolean' },
     },

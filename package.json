@@ -1,7 +1,7 @@
 {
   "name": "feishu-desk",
   "private": true,
-  "version": "0.6.1",
+  "version": "0.6.2",
   "type": "module",
   "engines": {
     "node": ">=22.12"
@@ -20,7 +20,7 @@
     "playwright": "1.66.1"
   },
   "license": "MIT",
-  "author": "Uvian",
+  "author": "Uvien",
   "description": "Feishu Desk for Orca",
-  "repository": "github:zhongfenguai/feishu-desk"
+  "repository": "github:Uvien/feishu-desk"
 }

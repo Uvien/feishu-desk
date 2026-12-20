@@ -165,7 +165,7 @@ function checkContent(path, bytes, files) {
   // SVG 命名空间不会触发请求。保留对真实资源地址的检查。
   // 安装说明可指向公开仓库和官方工具。其余文本和全部执行文件仍逐项检查外链。
   const text = (path === 'README.md'
-    ? source.replace(/https:\/\/github\.com\/(?:zhongfenguai\/feishu-desk(?:\.git)?|larksuite\/(?:meegle-cli|cli))(?=[\s)`])/g, '')
+    ? source.replace(/https:\/\/github\.com\/(?:Uvien\/feishu-desk(?:\.git)?|larksuite\/(?:meegle-cli|cli))(?=[\s)`])/g, '')
     : source)
     .replace(/\\\//g, '/')
     .replace(/\bxmlns(?::\w+)?\s*=\s*(["'])https?:\/\/www\.w3\.org\/(?:2000\/svg|1999\/xlink)\1/g, '')
