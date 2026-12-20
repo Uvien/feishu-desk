@@ -1,0 +1,353 @@
+.compose {
+  container: compose / inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+.compose .hint {
+  font-weight: 400;
+}
+.compose-heading,
+.compose-heading label,
+.compose-filter,
+.compose-note,
+.compose-files li,
+.compose-route > div > div,
+.compose-preview summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.compose-heading,
+.compose-heading label,
+.compose-preview summary {
+  font-size: 13px;
+  font-weight: 600;
+}
+.compose-heading {
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.compose-heading label {
+  flex-shrink: 0;
+  margin: 0;
+}
+.compose-heading label svg,
+.compose-note svg,
+.compose-files svg {
+  color: var(--accent);
+}
+.compose :is(button, summary, textarea, select, .prompt):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.compose textarea,
+.compose select {
+  display: block;
+  min-width: 0;
+  width: 100%;
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.compose select {
+  height: 38px;
+  padding: 0 10px;
+  font-size: 13px;
+  text-overflow: ellipsis;
+}
+.compose select:disabled {
+  cursor: default;
+  background: var(--soft);
+  color: var(--muted);
+}
+.compose-targets {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
+  gap: 14px;
+}
+.compose-targets .compose-heading {
+  min-height: 28px;
+}
+.compose-filter {
+  width: 158px;
+  min-width: 0;
+  padding: 0 7px;
+  gap: 5px;
+  color: var(--muted);
+  background: var(--soft);
+  border-radius: 6px;
+  border: 1px solid transparent;
+}
+.compose-filter:focus-within {
+  background: var(--bg);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--wash);
+}
+.compose-filter input {
+  background: none;
+  width: 100%;
+  min-width: 0;
+  height: 26px;
+  margin: 0;
+  border: 0;
+  padding: 0;
+  outline: none;
+  color: var(--fg);
+  font-size: 12px;
+  font-weight: 400;
+}
+.compose-filter input::placeholder,
+.compose textarea::placeholder {
+  color: var(--muted);
+}
+.compose-unbind {
+  color: var(--red);
+  padding-inline: 4px;
+}
+.compose-modes,
+.compose-vars {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 3px;
+}
+.compose-modes {
+  padding: 4px;
+  border-radius: var(--radius);
+  background: var(--soft);
+}
+.compose-modes button {
+  min-height: 34px;
+  gap: 5px;
+  padding: 5px 2px;
+  color: var(--muted);
+  font-weight: 500;
+  border: 1px solid transparent;
+}
+.compose-modes button[aria-pressed='true'] {
+  background: var(--bg);
+  border-color: color-mix(in srgb, var(--accent) 28%, var(--line));
+  color: var(--accent);
+  font-weight: 600;
+}
+.compose-modes button[aria-pressed='false'] svg,
+.compose-preview[open] .compose-expand,
+.compose-preview:not([open]) .compose-collapse {
+  display: none;
+}
+.compose textarea {
+  min-height: 110px;
+  padding: 11px 13px;
+  resize: vertical;
+  line-height: 1.75;
+  font-size: 14px;
+}
+.compose-count,
+.compose-vars code,
+.compose-files code,
+.compose-route code {
+  color: var(--muted);
+  font: 12px/1.55 var(--mono);
+}
+.compose-count.at-limit,
+.compose-missing,
+.compose-expiry.ending:not(.err) {
+  color: var(--warn);
+}
+.compose-note {
+  align-items: flex-start;
+  margin-top: -7px;
+}
+.compose-note svg,
+.compose-files svg {
+  margin-top: 2px;
+}
+.compose-vars {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.compose-vars button {
+  padding: 8px 11px;
+  justify-content: space-between;
+  background: var(--soft);
+  font-size: 13px;
+}
+.compose-vars button:hover,
+.compose-vars button:focus-visible {
+  background: var(--wash);
+}
+.compose-vars code {
+  color: var(--accent);
+}
+.compose-feedback:not(:empty) {
+  margin-top: 8px;
+}
+
+/* 摘要与配置页保持相同的目标顺序，分支按原文换行。 */
+.compose-route {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) auto minmax(0, 1fr);
+  gap: 20px;
+  padding: 15px 17px;
+  background: var(--wash);
+  border-radius: var(--radius);
+}
+.compose-route > div > div,
+.compose-route > svg {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--accent);
+}
+.compose-route > svg {
+  align-self: center;
+}
+.compose-route strong {
+  display: block;
+  font-size: 16px;
+  font-weight: 620;
+  margin-top: 4px;
+}
+.compose-files {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.compose-files li {
+  align-items: flex-start;
+  gap: 9px;
+  padding: 9px 0;
+  font-size: 13px;
+}
+.compose-files li + li {
+  border-top: 1px solid var(--line);
+}
+.compose-files li:last-child {
+  padding-bottom: 0;
+}
+.compose-files .hint {
+  max-width: 36%;
+  text-align: right;
+}
+.compose-files code {
+  margin-right: 5px;
+}
+.compose-missing {
+  display: block;
+  font-size: 12px;
+  margin-top: 2px;
+}
+.compose-risk {
+  padding-left: 10px;
+  color: var(--warn);
+  border-left: 2px solid currentColor;
+  font-size: 12px;
+  line-height: 1.65;
+}
+.compose-preview {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.compose-preview summary {
+  padding: 10px 13px;
+  list-style: none;
+  cursor: pointer;
+  border-radius: inherit;
+}
+.compose-preview summary::-webkit-details-marker {
+  display: none;
+}
+.compose-preview summary:hover {
+  background: var(--hover);
+}
+.compose-expand,
+.compose-collapse,
+.compose-preview summary svg {
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 500;
+}
+.compose-preview summary svg {
+  transform: rotate(-90deg);
+}
+.compose-preview[open] summary svg {
+  transform: rotate(90deg);
+}
+.compose-preview .prompt {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: min(34vh, 340px);
+  overflow: auto;
+  margin: 0;
+  padding: 13px;
+  background: var(--soft);
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 var(--radius) var(--radius);
+  font: 13px/1.75 var(--mono);
+  scrollbar-width: thin;
+  tab-size: 2;
+  user-select: text;
+}
+.compose-expiry {
+  flex: 1 0 105px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.compose-expiry.err {
+  flex-basis: min(215px, 100%);
+}
+@media (max-height: 715px) {
+  .compose {
+    gap: 15px;
+  }
+  .compose textarea {
+    height: 122px;
+  }
+}
+@container compose (max-width: 470px) {
+  .compose-targets,
+  .compose-vars {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .compose-targets .compose-heading {
+    min-height: 0;
+  }
+  .compose-route {
+    gap: 10px;
+    padding: 12px;
+    grid-template-columns: minmax(0, 1.35fr) auto minmax(0, 1fr);
+  }
+  .compose-route strong {
+    font-size: 14px;
+  }
+}
+@container compose (max-width: 350px) {
+  .compose-modes {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .compose-filter {
+    width: 145px;
+  }
+  .compose-preview summary {
+    padding: 9px;
+    gap: 4px;
+  }
+}
+@media (max-width: 465px) {
+  #drawer[data-kind='review'] .foot,
+  #drawer[data-kind='choose'] .foot {
+    flex-wrap: wrap;
+    gap: 7px;
+  }
+  #drawer[data-kind='choose'] .foot button {
+    padding-inline: 7px;
+  }
+  .compose-expiry,
+  .compose-expiry.err {
+    flex-basis: 100%;
+  }
+}

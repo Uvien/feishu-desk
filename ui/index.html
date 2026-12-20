@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>飞书需求台</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="reader.css">
+  <link rel="stylesheet" href="compose.css">
+  <link rel="stylesheet" href="views.css">
+  <link rel="stylesheet" href="weekly.css">
+  <link rel="stylesheet" href="workbench.css">
+  <link rel="stylesheet" href="rail.css">
+  <link rel="stylesheet" href="today.css">
+  <link rel="stylesheet" href="finder.css">
+</head>
+<body>
+<aside id="rail" aria-label="个人工作台">
+  <div class="rail-brand">
+  <div class="brand"><svg width="31" height="31" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+    <rect x=".5" y=".5" width="31" height="31" rx="9" fill="url(#logo)"/>
+    <path d="m6 18 10 5 10-5v3l-10 5-10-5z" fill="#80e1cb"/>
+    <path d="m6 13 10 5 10-5v3l-10 5-10-5z" fill="#c2f9e9"/>
+    <path d="m5.8 10.3 10.2-5 10.2 5-10.2 5.2z" fill="white"/>
+    <defs><linearGradient id="logo" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#15ae8d"/><stop offset="1" stop-color="#036455"/></linearGradient></defs>
+  </svg><span>飞书需求台</span></div></div>
+  <div id="railScroll">
+    <div class="rail-label">个人工作台</div>
+    <div id="desk-tabs" role="navigation" aria-label="需求台导航"></div>
+    <div id="customViews"></div>
+  </div>
+  <div class="rail-foot"><button id="railToggle" aria-controls="rail"></button><small>v0.6.0</small></div>
+</aside>
+<button id="railMask" aria-label="收起导航" hidden></button>
+<div id="deskBody">
+<header class="appbar">
+  <button id="finderButton" title="全局查找" aria-label="全局查找"></button>
+  <span id="badge"></span><div class="grow"></div>
+  <span id="syncTime" role="status"></span>
+  <button class="symbol" id="sync" title="刷新待办" aria-label="刷新待办"></button>
+  <div class="vr"></div>
+  <button class="symbol" id="diagnose" title="环境检查" aria-label="环境检查"></button>
+  <button class="symbol" id="keyboard" title="快捷键与帮助" aria-label="快捷键与帮助"></button>
+  <button class="symbol" id="theme" title="切换外观" aria-label="切换外观" hidden></button>
+  <button id="settings" title="个人模板" aria-label="个人模板"></button>
+</header>
+
+<section id="overview" class="wb-screen"></section>
+<section id="history" class="wb-screen" hidden></section>
+<section class="wb-screen" id="collection" hidden></section>
+<section id="weekly" hidden></section>
+<main id="inbox" hidden>
+  <nav aria-label="我的待办">
+    <div class="nav-head">
+      <div class="topline"><h1>我的待办 <span id="count"></span></h1>
+        <div class="grow"></div><div class="project-select"><select id="filter" aria-label="筛选项目"><option value="">全部项目</option></select></div>
+      </div>
+      <form id="find" role="search">
+        <span id="lens"></span><input id="query" type="text" placeholder="搜索标题、单号或粘贴工作项链接" autocomplete="off" spellcheck="false" aria-label="搜索待办">
+        <kbd id="searchKey">/</kbd>
+        <button type="button" class="symbol" id="clear" data-do="clear" aria-label="清空搜索" title="清空搜索" hidden></button>
+        <button title="打开工作项" aria-label="打开工作项" id="go" hidden>↵</button>
+      </form>
+      <div class="viewbar">
+        <div class="segments" role="group" aria-label="待办分类">
+          <button data-do="scope" data-value="all" aria-pressed="true" title="查看全部，清除快捷筛选">全部<span class="qty">–</span></button>
+          <button data-do="scope" data-value="bug" aria-pressed="false" title="只看缺陷类型的工作项">Bug<span class="qty">–</span></button>
+          <button data-do="scope" data-value="star" aria-pressed="false" title="只看已加星标的待办">星标<span class="qty">–</span></button>
+        </div>
+        <button type="button" class="symbol" id="tools" aria-expanded="false" aria-controls="filters" aria-label="筛选与排序" title="筛选与排序"></button>
+      </div>
+      <div id="quick" role="group" aria-label="按日期筛选">
+        <button data-do="period" data-value="today" aria-pressed="false" title="截止日为今天"><span>今日到期</span><b>–</b></button>
+        <button data-do="period" data-value="week" aria-pressed="false" title="排期与本周一至周日有交集"><span>本周任务</span><b>–</b></button>
+        <button data-do="period" data-value="late" aria-pressed="false" title="截止日早于今天"><span>已逾期</span><b>–</b></button>
+      </div>
+      <div id="calendar" hidden></div>
+      <div id="filters" hidden>
+        <div class="extra-dates" role="group" aria-label="更多时间范围">
+          <button data-do="period" data-value="due" aria-pressed="false">有排期</button>
+          <button data-do="period" data-value="none" aria-pressed="false">未排期</button>
+          <button data-do="period" data-value="next" aria-pressed="false">下周任务</button>
+        </div>
+        <label>流程节点<select id="node"><option value="">全部节点</option></select></label>
+        <label>排列方式<select id="sort"><option value="default">飞书顺序</option><option value="soon">截止日期升序</option><option value="later">截止日期降序</option><option value="star">星标优先</option></select></label>
+        <div class="line saved-filters"><button type="button" id="saveFilters" class="smallbtn">存为栏目</button><div class="grow"></div><button data-do="reset" class="smallbtn">重置条件</button></div>
+      </div>
+      <div id="applied" hidden></div>
+      <div id="partial" class="hint" hidden></div>
+    </div>
+    <div id="rows"></div>
+    <div id="page"></div>
+  </nav>
+  <section id="right" aria-label="工作项详情">
+    <div id="detail"></div>
+    <div id="bottom"></div>
+  </section>
+</main>
+</div>
+<dialog id="drawer" aria-labelledby="modalLabel"></dialog>
+<div id="toast" role="status" hidden></div>
+<script src="reader.js"></script>
+<script src="compose.js"></script>
+<script src="planner.js"></script>
+<script src="views.js"></script>
+<script src="weekly.js"></script>
+<script src="today.js"></script>
+<script src="finder.js"></script>
+<script src="setup.js"></script>
+<script src="workbench.js"></script>
+<script src="rail.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

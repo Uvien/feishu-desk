@@ -1,0 +1,94 @@
+{
+  "manifestVersion": 2,
+  "id": "feishu-desk",
+  "name": "飞书需求台",
+  "version": "0.6.0",
+  "description": "飞书项目与云文档研发工作台，支持自定义栏目、按工作区派发、Agent 会话和每周总结。",
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "engines": {
+    "orca": ">=1.4.313"
+  },
+  "main": "src/worker.mjs",
+  "capabilities": [
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "agent:launch"
+    },
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "agent:read"
+    },
+    {
+      "kind": "workspace:write"
+    }
+  ],
+  "contributes": {
+    "panels": [
+      {
+        "id": "desk",
+        "title": "飞书需求台",
+        "icon": "layers",
+        "ui": "html",
+        "entry": "ui/index.html",
+        "whenHidden": "keep"
+      }
+    ],
+    "customEditors": [
+      {
+        "id": "desk-tab",
+        "title": "飞书需求台",
+        "extensions": [
+          ".feishu-desk"
+        ],
+        "filenames": [
+          "飞书需求台"
+        ],
+        "priority": "default",
+        "frame": "isolated",
+        "entry": "ui/index.html",
+        "icon": "ui/icon.png"
+      }
+    ],
+    "newFiles": [
+      {
+        "id": "open-desk",
+        "title": "飞书需求台",
+        "extension": ".feishu-desk",
+        "icon": "ui/icon.png"
+      }
+    ]
+  },
+  "icon": "ui/icon.png",
+  "cover": {
+    "path": "assets/overview.png",
+    "alt": "飞书需求台今日工作台和最近开发示例"
+  },
+  "screenshots": [
+    {
+      "path": "assets/overview.png",
+      "alt": "今日待办和本机开发动态，示例数据",
+      "caption": "今日待办和本机开发动态"
+    },
+    {
+      "path": "assets/column.png",
+      "alt": "我的栏目与匹配的工作项，示例数据",
+      "caption": "用独立栏目查看项目、排期与会话"
+    },
+    {
+      "path": "assets/agents.png",
+      "alt": "会话状态与原工作区定位，示例数据",
+      "caption": "会话状态与原工作区定位"
+    },
+    {
+      "path": "assets/weekly.png",
+      "alt": "选择本周记录并编辑周报草稿，示例数据",
+      "caption": "选择本周记录并编辑周报草稿"
+    }
+  ],
+  "license": "MIT"
+}

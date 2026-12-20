@@ -1,0 +1,80 @@
+name: Check and release
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '发布版本，须与清单一致，例如 v1.0.0'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+      - run: npm run check
+      - run: npx playwright install --with-deps --only-shell chromium
+      - run: npm run test:ui
+
+  platform:
+    strategy:
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test test/platform.test.mjs test/transfer.test.mjs test/planner.test.mjs test/dispatch.test.mjs test/documents.test.mjs test/meegle.test.mjs test/views.test.mjs
+
+  release:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: [check, platform]
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: write
+    concurrency: plugin-release
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 核对已测试的提交并创建本地标签
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          npm run build
+          npm run release:tag -- "$TAG"
+      - name: 发布锁定版本及校验和
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git push origin "refs/tags/$TAG"
+          cd dist
+          mv feishu-desk.zip "feishu-desk-$TAG.zip"
+          sha256sum "feishu-desk-$TAG.zip" > SHA256SUMS
+          gh release create "$TAG" "feishu-desk-$TAG.zip" SHA256SUMS --verify-tag --title "Feishu Desk $TAG" --notes-file ../CHANGELOG.md
