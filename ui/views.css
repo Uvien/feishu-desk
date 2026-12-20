@@ -1,0 +1,242 @@
+.desk-views {
+  flex: none;
+  min-width: 0;
+  margin-top: 23px;
+  border-top: 1px solid var(--line);
+}
+.dv-head,
+.dv-entry {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.dv-head {
+  padding: 11px 3px 10px 10px;
+  gap: 1px;
+  color: var(--muted);
+}
+.dv-head h3 {
+  font-size: 12px;
+  font-weight: 510;
+}
+.desk-views .symbol {
+  min-width: 25px;
+  min-height: 25px;
+  padding: 0;
+}
+.dv-head [data-view-act='new'] {
+  gap: 3px;
+  font-size: 12px;
+}
+.dv-tabs {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.desk-views button {
+  outline-offset: -2px;
+}
+/* 编辑和计数各占一列，悬停时只收窄名称，数字宽度由内容决定。 */
+.dv-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 25px auto;
+  align-items: center;
+}
+.dv-tab {
+  display: grid;
+  grid-area: 1 / 1 / 2 / -1;
+  grid-template-columns: subgrid;
+  gap: 0;
+  min-width: 0;
+  height: 38px;
+  padding: 0 12px;
+  text-align: left;
+  font-size: 13px;
+  font-weight: 490;
+  cursor: grab;
+}
+.dv-tab:active {
+  cursor: grabbing;
+}
+.dv-tab > svg {
+  color: var(--muted);
+}
+.dv-tab .ellipsis {
+  grid-column: 2 / 4;
+  margin-left: 12px;
+}
+.dv-count {
+  grid-column: 4;
+  margin-left: 6px;
+  color: var(--muted);
+  font: 12px var(--mono);
+}
+.dv-edit {
+  grid-area: 1 / 3;
+  opacity: 0;
+  pointer-events: none;
+}
+.dv-row:is(:hover, :focus-within) .dv-edit {
+  opacity: 1;
+  pointer-events: auto;
+}
+.dv-row:is(:hover, :focus-within) .ellipsis {
+  grid-column-end: 3;
+}
+.dv-row:is(:hover, :focus-within) .dv-tab {
+  background: var(--soft);
+}
+.dv-tabs .dv-tab[aria-pressed='true'] {
+  background: var(--wash);
+  color: var(--accent);
+  font-weight: 630;
+}
+.dv-tab[aria-pressed='true'] > svg {
+  color: inherit;
+}
+.dv-tab[data-view-drop='before'],
+.dv-entry[data-view-drop='before'] {
+  box-shadow: inset 0 2px var(--accent);
+}
+.dv-tab[data-view-drop='after'],
+.dv-entry[data-view-drop='after'] {
+  box-shadow: inset 0 -2px var(--accent);
+}
+
+body.rail-compact:not(.rail-peek) .desk-views {
+  margin-top: 12px;
+}
+body.rail-compact:not(.rail-peek) .dv-head {
+  flex-direction: column;
+  padding: 6px 0;
+}
+body.rail-compact:not(.rail-peek) .desk-views :is(h3, span, .dv-edit) {
+  display: none;
+}
+body.rail-compact:not(.rail-peek) .dv-row {
+  display: block;
+}
+body.rail-compact:not(.rail-peek) .desk-views button:not(.dv-edit) {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  padding: 0;
+}
+
+dialog[data-kind='views'] {
+  width: 520px;
+}
+.dv-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.dv-form label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 550;
+}
+.dv-form input:not([type='checkbox']),
+.dv-form select {
+  width: 100%;
+  height: 37px;
+  font-weight: 400;
+  text-overflow: ellipsis;
+}
+.dv-form select:disabled {
+  background-color: var(--soft);
+  color: var(--muted);
+}
+.dv-wide {
+  grid-column: 1 / -1;
+}
+.dv-form .dv-star {
+  display: flex;
+  align-self: end;
+  align-items: center;
+  gap: 8px;
+  min-height: 37px;
+  cursor: pointer;
+}
+.dv-star input {
+  margin: 0;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--primary);
+}
+.dv-preview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  margin-top: 4px;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: var(--soft);
+  color: var(--muted);
+  font-size: 12px;
+}
+.dv-preview .line {
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+  flex-wrap: wrap;
+}
+.dv-preview small {
+  margin-left: auto;
+}
+.dv-entry {
+  gap: 4px;
+  padding: 11px 0;
+  cursor: grab;
+  user-select: none;
+  overflow-wrap: anywhere;
+}
+.dv-entry + .dv-entry {
+  border-top: 1px solid var(--line);
+}
+.dv-entry::before {
+  content: '';
+  width: 10px;
+  height: 16px;
+  margin-right: 6px;
+  color: var(--muted);
+  background: radial-gradient(currentColor 1px, transparent 1.3px) 0 0 / 5px 5px;
+}
+.dv-entry strong {
+  display: block;
+  font-weight: 600;
+}
+.dv-entry small {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  margin-top: 2px;
+}
+.dv-entry .symbol {
+  width: 32px;
+  height: 32px;
+}
+.dv-entry [data-view-act='delete']:hover,
+.dv-danger {
+  color: var(--red);
+}
+.dv-form[aria-busy],
+.dv-entry[aria-busy] {
+  opacity: 0.65;
+}
+@media (max-width: 390px) {
+  .dv-form {
+    gap: 10px;
+  }
+  .dv-entry {
+    gap: 1px;
+  }
+  .dv-entry::before {
+    margin-right: 4px;
+  }
+}

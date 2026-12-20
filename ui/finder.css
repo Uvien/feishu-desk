@@ -1,0 +1,166 @@
+/* 固定输入框的纵向位置，结果变少时弹层只从底部收起。 */
+#drawer[data-kind='finder'] {
+  --finder-pad: clamp(12px, 3vw, 20px);
+  width: 556px;
+  max-height: min(610px, 90dvh);
+  margin: max(5dvh, (100dvh - 610px) * 0.4) auto auto;
+}
+#drawer[data-kind='finder'] .dialogtop {
+  padding: 13px var(--finder-pad);
+}
+#drawer[data-kind='finder'] .scroll {
+  display: flex;
+  flex-direction: column;
+  padding: 14px 0 8px;
+}
+#drawer[data-kind='finder'] .foot {
+  padding: 10px var(--finder-pad);
+}
+.finder-field {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 9px;
+  margin: 0 var(--finder-pad) 6px;
+  padding: 0 7px 0 12px;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.finder-field:focus-within {
+  border-color: var(--accent);
+  color: var(--accent);
+  box-shadow: 0 0 0 3px var(--wash);
+}
+.finder-field input {
+  flex: 1;
+  border: 0;
+  outline: none;
+  padding: 9px 0;
+  background: none;
+  font-size: 14px;
+  color: var(--fg);
+  caret-color: var(--accent);
+}
+.finder-field input::placeholder {
+  color: var(--muted);
+}
+#finder-results {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+  scroll-padding-block: 6px;
+  padding: 0 calc(var(--finder-pad) - 8px);
+}
+.finder-heading {
+  padding: 10px 9px 4px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 550;
+}
+.finder-heading span {
+  margin-left: 4px;
+  font: 11px var(--mono);
+}
+.finder-option {
+  width: 100%;
+  min-width: 0;
+  padding: 8px 9px;
+  gap: 11px;
+  text-align: left;
+  font-size: 14px;
+}
+.finder-option b,
+.finder-option small {
+  display: block;
+}
+.finder-option b {
+  font-weight: 570;
+}
+.finder-option small {
+  margin-top: 1px;
+  font-variant-numeric: tabular-nums;
+}
+.finder-option > svg {
+  transform: rotate(-90deg);
+  color: var(--muted);
+}
+.finder-option[aria-selected='true'],
+.finder-option[aria-selected='true']:hover {
+  background: var(--wash);
+  color: var(--accent);
+}
+.finder-option[aria-selected='true'] > svg {
+  color: inherit;
+}
+.finder-option mark {
+  color: var(--fg);
+  background: color-mix(in srgb, var(--amber) 26%, transparent);
+  border-radius: 3px;
+}
+.finder-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 29px;
+  height: 29px;
+  border-radius: var(--radius);
+  color: var(--accent);
+  background: color-mix(in srgb, currentColor 10%, var(--bg));
+}
+.finder-task {
+  color: var(--indigo);
+}
+.finder-bug {
+  color: var(--red);
+}
+.finder-route {
+  color: var(--violet);
+}
+.finder-empty {
+  display: grid;
+  justify-items: center;
+  gap: 7px;
+  padding: 32px var(--finder-pad);
+  color: var(--muted);
+  text-align: center;
+  font-size: 13px;
+}
+.finder-empty strong {
+  font-size: 14px;
+  color: var(--fg);
+}
+.finder-keys {
+  display: inline-flex;
+  align-items: center;
+  color: var(--muted);
+  gap: 5px;
+  font-size: 12px;
+}
+.finder-keys kbd:nth-child(n + 3) {
+  margin-left: 7px;
+}
+@media (max-width: 430px) {
+  .finder-keys {
+    display: none;
+  }
+  .finder-field input,
+  .finder-option {
+    font-size: 13px;
+  }
+  .finder-option {
+    gap: 8px;
+  }
+}
+@media (max-height: 520px) {
+  #drawer[data-kind='finder'] .dialogtop {
+    padding-block: 7px;
+  }
+  #drawer[data-kind='finder'] .scroll {
+    padding-block: 9px 3px;
+  }
+  #drawer[data-kind='finder'] .foot {
+    padding-block: 6px;
+  }
+}

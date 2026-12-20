@@ -1,0 +1,512 @@
+/* 正文排版同时用于需求描述和文档预览。 */
+.prose {
+  min-width: 0;
+  color: var(--fg);
+  font:
+    400 14px/1.85 'PingFang SC',
+    system-ui,
+    sans-serif;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.prose :is(h1, h2, h3, h4, h5, h6) {
+  display: block;
+  margin: 1.5em 0 0.55em;
+  font-size: 1em;
+  font-weight: 650;
+  line-height: 1.5;
+  letter-spacing: 0;
+  white-space: normal;
+}
+.prose h1 {
+  font-size: 1.45em;
+}
+.prose h2 {
+  font-size: 1.25em;
+}
+.prose h3 {
+  font-size: 1.1em;
+}
+.prose :is(h5, h6) {
+  color: var(--muted);
+}
+.prose p,
+.prose :is(ul, ol) {
+  margin: 0.8em 0;
+}
+.prose strong {
+  font-weight: 650;
+}
+.prose :is(ul, ol) {
+  padding-inline-start: 1.6em;
+}
+.prose li {
+  margin: 0.28em 0;
+}
+.prose li :is(ul, ol) {
+  margin: 0.28em 0;
+}
+.prose li::marker {
+  color: var(--accent);
+  font-weight: 550;
+}
+.prose .reader-task {
+  position: relative;
+  list-style: none;
+}
+.reader-task > input[type='checkbox'] {
+  appearance: none;
+  position: absolute;
+  left: -1.55em;
+  top: 0.44em;
+  width: 1em;
+  height: 1em;
+  margin: 0;
+  padding: 0;
+  font: inherit;
+  border-radius: 4px;
+  border: 1px solid var(--muted);
+  opacity: 1;
+}
+.reader-task > input:checked {
+  background: var(--primary);
+  border-color: var(--primary);
+}
+.reader-task > input:checked::after {
+  content: '';
+  position: absolute;
+  left: 32%;
+  top: 9%;
+  width: 25%;
+  height: 52%;
+  border: solid #fff;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+.prose blockquote {
+  margin: 1em 0;
+  padding: 0.55em 1em;
+  border-left: 3px solid var(--accent);
+  background: var(--wash);
+}
+.prose hr {
+  margin: 1.6em 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+.prose code {
+  padding: 0.12em 0.32em;
+  border-radius: 4px;
+  background: var(--soft);
+  font: 0.9em/1.65 var(--mono);
+}
+.prose pre,
+.reader-table {
+  max-width: 100%;
+  margin: 1em 0;
+  overflow: auto;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  scrollbar-width: thin;
+}
+.prose pre {
+  padding: 13px 16px;
+  background: var(--soft);
+  white-space: pre;
+  tab-size: 4;
+  font: 0.9em/1.7 var(--mono);
+}
+.prose pre code {
+  font: inherit;
+  padding: 0;
+  background: none;
+}
+.reader-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.93em;
+  line-height: 1.65;
+}
+.reader-table :is(th, td) {
+  min-width: 5.5em;
+  max-width: 30em;
+  padding: 8px 12px;
+  vertical-align: top;
+  text-align: left;
+}
+.reader-table th {
+  background: var(--soft);
+  font-weight: 600;
+}
+.reader-table :is(th, td) + :is(th, td) {
+  border-left: 1px solid var(--line);
+}
+.reader-table tr + tr,
+.reader-table thead + tbody {
+  border-top: 1px solid var(--line);
+}
+.prose > :first-child {
+  margin-top: 0;
+}
+.prose > :last-child {
+  margin-bottom: 0;
+}
+.prose mark {
+  background: color-mix(in srgb, var(--warn) 22%, var(--bg));
+  color: var(--fg);
+  border-radius: 2px;
+}
+.prose mark.current {
+  background: var(--primary);
+  color: #fff;
+}
+
+/* 固定标题与操作区，正文、查找栏共用一个纵向滚动容器。 */
+#drawer[data-kind='reader'] {
+  --reader-pad: clamp(18px, 4vw, 36px);
+  width: 790px;
+  max-width: calc(100% - 32px);
+  max-height: calc(100dvh - 48px);
+  font-family: 'PingFang SC', system-ui, sans-serif;
+}
+#drawer[data-kind='reader'] .dialogtop {
+  align-items: flex-start;
+  padding: 22px var(--reader-pad) 2px;
+  border-bottom: 0;
+}
+#drawer[data-kind='reader'] .dialogtop h3 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  text-wrap: balance;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  margin: 0;
+  font-size: 20px;
+  line-height: 1.45;
+  font-weight: 650;
+}
+#drawer[data-kind='reader'] .dialogtop .hint {
+  margin-top: 4px;
+  font-variant-numeric: tabular-nums;
+}
+#drawer[data-kind='reader'] button:focus-visible {
+  outline-color: var(--accent);
+}
+#drawer[data-kind='reader'] .scroll {
+  padding: 0;
+  min-height: 0;
+  overflow: auto;
+  scroll-padding-top: 66px;
+  overscroll-behavior: contain;
+}
+#drawer[data-kind='reader'] #msg:not(:empty) {
+  padding: 0 var(--reader-pad) 18px;
+}
+.reader-tools {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px var(--reader-pad) 12px;
+  gap: 12px;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+}
+.reader-progress {
+  position: absolute;
+  inset: auto 0 -1px;
+  height: 2px;
+  background: var(--accent);
+  transform: scaleX(0);
+  transform-origin: left;
+}
+.reader-outline {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  flex: none;
+  padding: 0 6px;
+  margin-left: -6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--fg);
+  border-radius: 6px;
+}
+.reader-outline select {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  opacity: 0;
+}
+.reader-outline:hover,
+.reader-search button:hover {
+  color: var(--accent);
+  background: var(--wash);
+}
+.reader-search {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 4px 3px 10px;
+  min-width: 0;
+  flex: 0 1 300px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--soft);
+}
+.reader-search:focus-within {
+  background: var(--bg);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--wash);
+}
+.reader-search input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 3px;
+  background: none;
+  color: var(--fg);
+  font-size: 13px;
+  border: none;
+}
+.reader-search input:focus {
+  outline: 0;
+  box-shadow: none;
+}
+.reader-search input::-webkit-search-cancel-button {
+  display: none;
+}
+.reader-search input::placeholder {
+  color: var(--muted);
+}
+.reader-search button {
+  padding: 0;
+  height: 26px;
+  width: 26px;
+  flex-shrink: 0;
+  border-radius: 5px;
+}
+.reader-search [hidden] {
+  display: none;
+}
+.reader-prev svg {
+  transform: rotate(-90deg);
+}
+.reader-next svg {
+  transform: rotate(90deg);
+}
+.reader-status {
+  font: 12px/1.4 var(--mono);
+  color: var(--accent);
+  white-space: nowrap;
+}
+.reader-outline:focus-within,
+.reader-search button:focus-visible,
+.reader-changes summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.reader-paper {
+  padding: 22px var(--reader-pad) 32px;
+}
+.reader-paper .copy {
+  margin: 0;
+}
+.reader-paper .prose {
+  font-size: 15px;
+  line-height: 1.9;
+}
+.reader-note {
+  font-size: 13px;
+  color: var(--warn);
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.reader-changes,
+.reader-unchanged {
+  margin: 0 0 24px;
+  font-size: 13px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.reader-unchanged,
+.reader-changes summary {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  padding: 10px 14px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.reader-unchanged {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.reader-changes summary {
+  cursor: pointer;
+  list-style: none;
+  font-weight: 550;
+  color: var(--fg);
+  border-radius: inherit;
+}
+.reader-changes summary::-webkit-details-marker {
+  display: none;
+}
+.reader-changes summary:hover {
+  color: var(--accent);
+}
+.reader-changes:not([open]) summary svg {
+  transform: rotate(-90deg);
+}
+.reader-changes .reader-note {
+  padding: 8px 14px;
+}
+.reader-add,
+.reader-del {
+  font: 600 13px/1.5 var(--mono);
+}
+.reader-add {
+  color: var(--accent);
+}
+.reader-del {
+  color: var(--red);
+}
+.reader-changes .diff {
+  max-height: min(32dvh, 280px);
+  overflow-y: auto;
+  margin: 0;
+  font:
+    14px/1.7 'PingFang SC',
+    system-ui,
+    sans-serif;
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 var(--radius) var(--radius);
+  scrollbar-width: thin;
+}
+.reader-changes .diff > div {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr);
+  align-items: baseline;
+  padding: 7px 12px 7px 0;
+  border-left: 3px solid currentColor;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.reader-changes .diff b {
+  text-align: center;
+  font: 600 15px/1 var(--mono);
+  user-select: none;
+}
+.reader-changes .del {
+  color: var(--red);
+  background: color-mix(in srgb, var(--red) 10%, var(--bg));
+}
+.reader-changes .add {
+  color: var(--accent);
+  background: var(--wash);
+}
+#drawer[data-kind='reader'] .foot {
+  padding: 14px var(--reader-pad);
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+#drawer[data-kind='reader'] .foot button {
+  min-height: 36px;
+}
+#drawer[data-kind='reader'] .foot .secondary {
+  color: var(--fg);
+}
+.reader-external {
+  margin-left: -6px;
+  padding-inline: 6px;
+  color: var(--muted);
+}
+.reader-external:hover {
+  color: var(--accent);
+}
+
+@media (max-width: 520px) {
+  #drawer[data-kind='reader'] {
+    --reader-pad: 15px;
+    max-width: calc(100% - 14px);
+    max-height: calc(100dvh - 16px);
+  }
+  #drawer[data-kind='reader'] .dialogtop {
+    padding-top: 14px;
+  }
+  #drawer[data-kind='reader'] .dialogtop h3 {
+    font-size: 17px;
+  }
+  #drawer[data-kind='reader'] .foot {
+    gap: 6px;
+    padding-block: 10px;
+  }
+  #drawer[data-kind='reader'] .foot button {
+    padding-inline: 9px;
+    gap: 4px;
+  }
+  .reader-paper {
+    padding-block: 16px 22px;
+  }
+  .reader-paper .prose {
+    font-size: 14px;
+  }
+  .reader-tools {
+    gap: 6px;
+  }
+  .reader-search {
+    gap: 1px;
+    padding-left: 6px;
+  }
+  .reader-changes .diff > div {
+    grid-template-columns: 26px minmax(0, 1fr);
+  }
+}
+@media (max-width: 405px) {
+  .reader-outline svg:first-child,
+  .reader-search:has(.reader-next:not([hidden])) > svg,
+  #drawer[data-kind='reader'] .foot :is(.secondary, .primary) svg {
+    display: none;
+  }
+  #drawer[data-kind='reader'] .foot button {
+    padding-inline: 6px;
+  }
+  .reader-outline {
+    gap: 3px;
+  }
+  .reader-status {
+    font-size: 11px;
+  }
+}
+@media (max-height: 460px) {
+  #drawer[data-kind='reader'] {
+    max-height: calc(100dvh - 12px);
+  }
+  #drawer[data-kind='reader'] .dialogtop {
+    padding-top: 8px;
+  }
+  #drawer[data-kind='reader'] .dialogtop h3 {
+    -webkit-line-clamp: 1;
+    font-size: 16px;
+    text-wrap: wrap;
+  }
+  #drawer[data-kind='reader'] .foot {
+    padding-block: 6px;
+  }
+  .reader-tools {
+    padding-block: 5px;
+  }
+  .reader-paper {
+    padding-block: 12px;
+  }
+}
