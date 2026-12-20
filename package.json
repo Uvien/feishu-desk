@@ -20,7 +20,7 @@
     "playwright": "1.66.1"
   },
   "license": "MIT",
-  "author": "Uvia",
+  "author": "Uvian",
   "description": "Feishu Desk for Orca",
   "repository": "github:zhongfenguai/feishu-desk"
 }
