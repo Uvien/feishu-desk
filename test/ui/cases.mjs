@@ -14,7 +14,7 @@ const marker = '<script data-ui-probe>window.__uiProbeRan = true</script>'
 const template = '核对 {{workitem.id}} </textarea>' + marker
 
 /** 在首屏请求之前接管演示函数，每个页面独立记录调用和控制一次响应。 */
-function installDemo({ title, probe, fail, bridge, empty }) {
+function installDemo({ title, probe, fail, bridge, empty, largeDoc, expired }) {
   const state = (window.__cases = { calls: [], fail })
   let demo
   async function invoke(name, input = {}) {
@@ -43,6 +43,12 @@ function installDemo({ title, probe, fail, bridge, empty }) {
       }
       if (probe) result.item.description = '描述' + probe
       if (bridge) result.links[0].url = 'https://example.feishu.cn/docx/synthetic'
+    }
+    if (name === 'prepare' && expired) result.expires = Date.now() - 1
+    if (name === 'document' && largeDoc) {
+      result.content = '测'.repeat(9800)
+      result.truncated = true
+      result.mediaCount = 2
     }
     if (name === 'document' && probe) {
       result.title = '标题' + probe
@@ -203,6 +209,104 @@ scenario(
     assert.ok((await drawer.textContent()).includes('正文' + marker))
   },
   { probe: marker },
+)
+
+scenario(
+  '未勾选正文仍提示原始描述，核对本机目标后才派发',
+  320,
+  async ({ page, open, click, calls }) => {
+    await open()
+    await click('configure')
+    const warning = page.locator('.compose-risk').first()
+    assert.match(await warning.textContent(), /不勾选文档正文.*工作项原始描述.*链接/)
+    await page.selectOption('#ws', 'w2')
+    await page.selectOption('#agent', 'claude')
+    await click('review')
+    assert.match(await warning.textContent(), /原始描述/)
+    assert.match(await page.textContent('.compose-route'), /客户端.*main.*w2.*Claude Code.*claude/s)
+    const prompt = await page.textContent('.prompt')
+    assert.ok(prompt.includes('描述' + marker))
+    assert.ok((await page.textContent('.compose-count')).includes(Buffer.byteLength(prompt) + ' B'))
+    assert.deepEqual((await calls('prepare'))[0].indices, [])
+    assert.deepEqual(await calls('document'), [])
+    assert.deepEqual(await calls('launch'), [])
+    await checkWidth(page, '无正文确认')
+    await click('send')
+    assert.equal((await calls('launch')).length, 1)
+  },
+  { probe: marker },
+)
+
+scenario(
+  '中文正文接近上限时预警，超限可取消并恢复正文和草稿',
+  320,
+  async ({ page, open, click, action, calls }) => {
+    await page.evaluate(() => document.documentElement.classList.add('dark'))
+    await open()
+    await page.locator('[data-select="0"]').check()
+    await click('configure')
+    assert.match(await page.textContent('.compose-budget'), /接近 32 KiB/)
+    await click('review')
+    assert.match(await page.textContent('.compose-files'), /已截断.*2 处素材未展开/)
+    await checkWidth(page, '截断提示')
+    await click('edit')
+    const draft = '保留'.repeat(900)
+    await page.fill('#instruction', draft)
+    await page.selectOption('#ws', 'w2')
+    assert.ok(await action('review').isDisabled())
+    assert.match(await page.textContent('.compose-budget'), /超出 32 KiB/)
+    await checkWidth(page, '超限')
+    const checkbox = page.locator('.compose-files input')
+    await checkbox.uncheck()
+    await click('review')
+    assert.deepEqual((await calls('prepare')).map((p) => p.indices), [[0], []])
+    assert.doesNotMatch(await page.textContent('.prompt'), /测测/)
+    await click('edit')
+    assert.equal(await page.inputValue('#instruction'), draft)
+    await checkbox.check()
+    assert.ok(await action('review').isDisabled())
+    await page.fill('#instruction', '只分析')
+    assert.ok(await action('review').isEnabled())
+    assert.equal((await calls('document')).length, 1)
+    assert.deepEqual(await calls('launch'), [])
+  },
+  { largeDoc: true },
+)
+
+scenario(
+  '过期预览禁止启动，返回修改仍保留指令',
+  390,
+  async ({ page, open, click, action, calls }) => {
+    await open()
+    await click('configure')
+    await page.fill('#instruction', '只核对变更')
+    await click('review')
+    assert.ok(await action('send').isDisabled())
+    assert.match(await page.textContent('.compose-expiry'), /已过期/)
+    await click('edit')
+    assert.equal(await page.inputValue('#instruction'), '只核对变更')
+    assert.deepEqual(await calls('launch'), [])
+  },
+  { expired: true },
+)
+
+scenario(
+  '模板变量展开后超限，必须返回精简后再预览',
+  320,
+  async ({ page, open, click, action, calls }) => {
+    await open()
+    await click('configure')
+    await page.fill('#instruction', '{{workitem.title}}'.repeat(120))
+    await click('review')
+    assert.ok(await action('send').isDisabled())
+    assert.match(await page.textContent('.compose-expiry'), /超过 32 KiB/)
+    await click('edit')
+    await page.fill('#instruction', '只分析')
+    await click('review')
+    assert.ok(await action('send').isEnabled())
+    assert.deepEqual(await calls('launch'), [])
+  },
+  { title: '联调'.repeat(50) },
 )
 
 scenario('模板编辑、回填和确认保留脚本文本', 1220, async ({ page, open, click, action }) => {

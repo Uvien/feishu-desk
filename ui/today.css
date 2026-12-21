@@ -19,7 +19,7 @@
 .td-heading,
 .td-flag,
 .td-actions,
-.td-notice,
+.td-page > .td-notice,
 .td-paper-head,
 .td-meta {
   display: flex;
@@ -42,22 +42,37 @@
   color: var(--muted);
 }
 .td-head button,
-.td-notice button {
+.td-page > .td-notice button {
   flex: none;
   padding: 7px 13px;
   font-weight: 550;
 }
-.td-notice {
+.td-page > .td-notice {
   padding: 10px var(--td-inset);
   color: var(--warn);
   background: color-mix(in srgb, var(--warn) 9%, var(--bg));
   border-radius: 10px;
   flex-wrap: wrap;
 }
-.td-notice span {
+.td-page > .td-notice span {
   flex: 1 1 160px;
 }
-.td-notice button {
+.td-page > .td-notice button {
+  margin-left: auto;
+}
+.td-guide.td-panel {
+  padding: var(--td-inset);
+}
+.td-guide .td-notice .td-flag {
+  color: var(--warn);
+}
+/* 操作说明和错误原因在窄窗中也要完整显示。 */
+.td-guide .td-story p {
+  display: block;
+  max-width: 34em;
+  text-wrap: pretty;
+}
+.td-guide .td-slip svg:last-child {
   margin-left: auto;
 }
 .td-link {

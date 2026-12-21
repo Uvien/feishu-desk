@@ -1,9 +1,8 @@
 ;(() => {
   'use strict'
 
-  // 草稿只在当前面板中保留，按实际周一索引，切页重新挂载也能恢复。
-  const drafts = new Map()
-  let selectedMonday = ''
+  // 同一面板重新挂载可续写，不同面板不共享草稿。
+  const panels = new WeakMap()
   const states = new Map([
     ['working', 'Agent 执行中'],
     ['waiting', 'Agent 等待中'],
@@ -177,6 +176,9 @@
   }
 
   function mount({ host, esc, icon, notice, rows, records }) {
+    const panel = panels.get(host) ?? { drafts: new Map() }
+    panels.set(host, panel)
+    const { drafts } = panel
     host.classList.add('desk-weekly')
     host.innerHTML = `<div class="dw-page">
       <header class="dw-head">
@@ -202,11 +204,11 @@
             <div class="dw-list" data-weekly="todos"></div>
           </details>
           <label class="dw-notes">手动填写进展
-            <textarea rows="3" data-weekly="notes" placeholder="一行写一条，也可只用填写的进展生成周报。" spellcheck="false"></textarea>
+            <textarea rows="3" data-weekly="notes" autocomplete="off" placeholder="一行写一条，也可只用填写的进展生成周报。" spellcheck="false"></textarea>
           </label>
           <button type="button" class="primary" data-weekly="generate">${icon('edit', 16)}<span data-weekly="action"></span></button>
           <div class="dw-confirm" data-weekly="confirm" hidden>
-            <p role="alert">重新生成会覆盖手动编辑的内容。</p>
+            <p role="alert">重新生成会覆盖手动编辑的内容。仅保留最近一次替换前的草稿。</p>
             <button type="button" class="secondary" data-weekly="cancel">保留草稿</button>
             <button type="button" class="primary" data-weekly="replace">确认替换</button>
           </div>
@@ -217,22 +219,24 @@
             <button type="button" class="secondary" data-weekly="copy" aria-label="复制周报">${icon('copy', 15)}复制</button>
             <button type="button" class="secondary" data-weekly="export">${icon('file', 15)}导出 Markdown</button>
           </div>
-          <p class="hint" data-weekly="hint" role="status"></p>
-          <textarea data-weekly="draft" spellcheck="false" aria-label="周报内容" placeholder="勾选记录或填写进展，生成周报草稿。&#10;也可以直接在此撰写 Markdown。"></textarea>
+          <div class="dw-status">
+            <p class="hint" data-weekly="hint" role="status"></p>
+            <button type="button" class="smallbtn" data-weekly="restore" hidden>撤销替换</button>
+          </div>
+          <textarea data-weekly="draft" autocomplete="off" spellcheck="false" aria-label="周报内容" placeholder="勾选记录或填写进展，生成周报草稿。&#10;也可以直接在此撰写 Markdown。"></textarea>
           <footer class="hint">仅在当前面板保留，关闭前请复制或导出。<span data-weekly="length"></span></footer>
         </section>
       </div>
     </div>`
 
     const el = (name) => host.querySelector('[data-weekly="' + name + '"]')
-    const editor = el('draft')
-    const notes = el('notes')
-    const filter = el('filter')
+    let editor = el('draft')
+    let notes = el('notes')
+    let filter = el('filter')
     let week,
       draft,
       sources,
-      rendered,
-      saving = false
+      rendered
     const selected = (row) => draft.picks.get(row.key) ?? Boolean(row.events.length)
 
     function option(row, index) {
@@ -275,15 +279,21 @@
       updateDraft()
     }
 
+    const needsConfirmation = () => draft.text.trim() && draft.text !== draft.base && draft.text !== rendered
+
     function updateDraft() {
       el('action').textContent = draft.text.trim() ? '重新生成' : '生成周报草稿'
       el('copy').disabled = !draft.text.trim()
-      el('export').disabled = saving || !draft.text.trim()
+      el('export').disabled = Boolean(draft.saving) || !draft.text.trim()
+      el('restore').hidden = !draft.backup
+      el('restore').textContent = draft.restored ? '返回新版' : '撤销替换'
       el('length').textContent = draft.text.length + ' 字'
-      const changed = draft.base && rendered !== draft.base && draft.text
+      const changed = draft.base && rendered !== draft.base && draft.text && draft.text !== rendered
       el('hint').classList.toggle('caution', Boolean(changed))
       let hint = '在本地按已选内容整理，导出前请核对实际交付情况。'
-      if (changed)
+      if (needsConfirmation())
+        hint = changed ? '记录或进展已变化，手动编辑的草稿已保留。' : '已手动编辑，重新生成前需确认替换。'
+      else if (changed)
         hint = rendered
           ? '记录或进展已变化，重新生成可更新草稿。'
           : '没有选中的材料，原草稿仍保留。可重新勾选或填写进展。'
@@ -292,21 +302,39 @@
       el('generate').hidden = false
     }
 
+    /** 切周时替换输入框，避免系统撤销将另一周的内容带回来。 */
+    function renew(field) {
+      const next = field.cloneNode(false)
+      next.oninput = field.oninput
+      field.replaceWith(next)
+      return next
+    }
+
     function refresh(previous) {
       const now = Date.now()
       const current = weekOf(now, false)
       const last = weekOf(now, true)
       for (const id of drafts.keys()) if (id !== current.from && id !== last.from) drafts.delete(id)
-      week = (typeof previous === 'boolean' ? previous : selectedMonday === last.from) ? last : current
-      selectedMonday = week.from
+      week = (typeof previous === 'boolean' ? previous : panel.monday === last.from) ? last : current
+      panel.monday = week.from
       if (!drafts.has(week.from)) drafts.set(week.from, { picks: new Map(), notes: '', text: '', base: '' })
       const switching = draft !== drafts.get(week.from)
       if (switching) {
+        if (draft) {
+          draft.expanded = el('extras').open
+          draft.cursor = [editor.selectionStart, editor.selectionEnd]
+          draft.scroll = editor.scrollTop
+          editor = renew(editor)
+          notes = renew(notes)
+          filter = renew(filter)
+        }
         draft = drafts.get(week.from)
         editor.value = draft.text
+        if (draft.cursor) editor.setSelectionRange(...draft.cursor)
+        editor.scrollTop = draft.scroll || 0
         notes.value = draft.notes
-        filter.value = ''
-        el('extras').open = false
+        filter.value = draft.filter || ''
+        el('extras').open = Boolean(draft.expanded)
       }
       el('range').textContent = week.from + ' 至 ' + week.to
       el('current').setAttribute('aria-pressed', String(!week.previous))
@@ -328,10 +356,17 @@
       sync()
     }
 
-    function generate() {
-      if (!rendered) return
-      draft.text = draft.base = rendered
-      editor.value = rendered
+    /** 只交换正文与生成基准，勾选和进展仍用于下一次生成。 */
+    function replace(next) {
+      const restoring = next === draft.backup
+      if (next.text !== draft.text) {
+        if (draft.text.trim() || restoring) {
+          draft.backup = { text: draft.text, base: draft.base }
+          draft.restored = restoring && !draft.restored
+        }
+        editor.value = draft.text = next.text
+      }
+      draft.base = next.base
       editor.scrollTop = 0
       updateDraft()
       editor.focus({ preventScroll: true })
@@ -354,7 +389,10 @@
       el('activity').innerHTML = sources.activity.map(option).join('')
       sync()
     }
-    filter.oninput = renderTodos
+    filter.oninput = () => {
+      draft.filter = filter.value
+      renderTodos()
+    }
     notes.oninput = () => {
       draft.notes = notes.value
       sync()
@@ -364,7 +402,8 @@
       updateDraft()
     }
     el('generate').onclick = () => {
-      if (!draft.text.trim() || draft.text === draft.base || draft.text === rendered) return generate()
+      if (!rendered) return
+      if (!needsConfirmation()) return replace({ text: rendered, base: rendered })
       el('generate').hidden = true
       el('confirm').hidden = false
       el('cancel').focus()
@@ -373,30 +412,43 @@
       sync()
       el('generate').focus()
     }
-    el('replace').onclick = generate
+    el('replace').onclick = () => {
+      if (!el('confirm').hidden && rendered) replace({ text: rendered, base: rendered })
+    }
+    el('restore').onclick = () => {
+      if (draft.backup) replace(draft.backup)
+    }
+
+    /** 延迟返回的复制或导出结果不能打断另一周、另一版或重新挂载后的编辑。 */
+    const current = (target, text) =>
+      target === draft && editor === el('draft') && !host.hidden && editor.value === text
     el('copy').onclick = async () => {
-      const text = draft.text
+      const target = draft
+      const { text } = target
       if (!text.trim()) return
       try {
         await navigator.clipboard.writeText(text)
-        notice('已复制周报。')
+        if (current(target, text)) notice('已复制周报。')
       } catch {
-        if (editor.value !== text) return
+        if (!current(target, text)) return
         editor.focus()
         editor.select()
         notice('周报已选中，请按 ⌘C 或 Ctrl+C 复制。')
       }
     }
     el('export').onclick = async () => {
-      if (saving || !draft.text.trim()) return
-      saving = el('export').disabled = true
+      if (draft.saving || !draft.text.trim()) return
+      const target = draft
+      const { text } = target
+      target.saving = el('export').disabled = true
       try {
-        notice(await save(draft.text, week.from))
+        const result = await save(text, week.from)
+        if (current(target, text)) notice(result)
       } catch {
-        notice('导出未成功，请重试或复制周报。')
+        if (current(target, text)) notice('导出未成功，草稿已保留。请重试或复制周报。')
       } finally {
-        saving = false
-        el('export').disabled = !draft.text.trim()
+        target.saving = false
+        if (drafts.get(panel.monday) === target) el('export').disabled = !target.text.trim()
       }
     }
     refresh()

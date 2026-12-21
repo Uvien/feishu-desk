@@ -56,6 +56,7 @@ function mockCli(t) {
   const stub = t.mock.method(childProcess, 'execFile', (file, args, options, done) => {
     const { shell, cwd, env, timeout, maxBuffer } = options
     state.files.push(file)
+    state.env = env
     state.dirs = env.PATH.split(delimiter)
     state.calls.push({
       program: basename(file),
@@ -96,8 +97,11 @@ test('拒绝非白名单程序、路径和非字符串参数，执行次数为�
     ['lark-cli', 'auth', 'status', '--json', '--profile', 'other'],
     ['lark-cli', 'docs', '+fetch', '--doc', '--output'],
     ['lark-cli', 'docs', '+fetch', '--doc', '@file'],
+    ['lark-cli', 'docs', '+fetch', '--doc', ' @file'],
+    ['lark-cli', 'docs', '+fetch', '--doc', 'a\nb'],
     ['lark-cli', 'docs', '+fetch', '--doc', 'a\0b'],
     ['meegle', 'auth', 'status', '--format', 'json', '--refresh'],
+    ['meegle', 'user', 'me', '--select', 'user_key', '--format', 'json'],
     ['orca', 'agent', 'installed', '--json', '--environment', 'other'],
     ['orca', 'agent', 'launch', '--json'],
     ['sh', '-c', 'orca agent installed --json'],
@@ -130,6 +134,41 @@ test('白名单程序使用绝对路径、受限环境和独立参数，解析 J
       sanitized: true,
     })),
   )
+})
+
+test('隔离宿主凭据与动态库注入，保留桌面会话和系统代理', async (t) => {
+  const cli = mockCli(t)
+  const keys = ['DYLD_INSERT_LIBRARIES', 'LD_PRELOAD', 'GITHUB_TOKEN', 'LARK_APP_SECRET', 'ELECTRON_RUN_AS_NODE']
+  for (const key of keys) process.env[key] = '示例'
+  process.env.https_proxy = '示例代理'
+  process.env.XDG_RUNTIME_DIR = '/sample/runtime'
+  await runCli('orca', ['agent', 'installed', '--json'])
+  for (const key of keys) assert.ok(!Object.hasOwn(cli.env, key))
+  assert.equal(cli.env.https_proxy, '示例代理')
+  assert.equal(cli.env.XDG_RUNTIME_DIR, '/sample/runtime')
+  assert.equal(cli.env.HOME, process.env.HOME)
+})
+
+test('切换 PATH 后直接使用新目录，不重复执行也不沿用旧路径', async (t) => {
+  const cli = mockCli(t)
+  for (const path of ['/first', '/second']) {
+    process.env.PATH = path
+    await runCli('meegle', ['auth', 'status'])
+  }
+  assert.deepEqual(cli.files, ['/first/meegle', '/second/meegle'])
+})
+
+test('自检接受带 BOM 的 JSON，异常输出、权限与脚本缺 Node 分别提示', async (t) => {
+  const cli = mockCli(t)
+  cli.stdout = '\uFEFF{"authenticated":true}'
+  assert.ok((await diagnostics()).project.ok)
+  cli.stdout = '内部示例'
+  assert.match((await diagnostics()).project.message, /有效 JSON/)
+  cli.error = { code: 'EPERM' }
+  assert.match((await diagnostics()).docs.message, /执行权限/)
+  cli.error = { code: 127 }
+  cli.stderr = 'sh: node: not found'
+  assert.match((await diagnostics()).project.message, /找不到 Node\.js/)
 })
 
 test('未安装时返回可识别的错误码且不尝试执行', async (t) => {
@@ -342,6 +381,19 @@ test('只认明确成功的项目登录和用户身份，拒绝过期登录、�
   assert.match(report.docs.message, /续期/)
 })
 
+test('首次连接分别提示项目登录、文档应用配置和用户授权', async () => {
+  for (const [status, hint] of [['not_configured', /config init/], ['missing', /auth login/]]) {
+    const report = await diagnostics((program) => ({
+      meegle: { authenticated: false },
+      'lark-cli': { identities: { user: { status } } },
+      orca: ready.orca,
+    })[program])
+    assert.match(report.project.message, /meegle auth login/)
+    assert.match(report.docs.message, hint)
+    assert.ok(report.orca.ok)
+  }
+})
+
 test('禁止连接配对环境，拒绝远端、空名单和缺少有效编号的 Agent', async (t) => {
   const cli = mockCli(t)
   for (const orca of [
@@ -356,7 +408,7 @@ test('禁止连接配对环境，拒绝远端、空名单和缺少有效编号�
     const report = await diagnostics((program) => (program === 'orca' ? orca : ready[program]))
     assert.equal(report.orca.ok, false)
   }
-  for (const name of ['ORCA_ENVIRONMENT', 'ORCA_PAIRING_CODE', 'ORCA_REMOTE_PAIRING']) {
+  for (const name of ['ORCA_ENVIRONMENT', 'ORCA_PAIRING_CODE', 'ORCA_REMOTE_PAIRING', 'Orca_Pairing_Code']) {
     process.env[name] = '内部示例'
     const calls = []
     const report = await diagnostics((program) => {

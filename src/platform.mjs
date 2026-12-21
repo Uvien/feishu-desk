@@ -2,50 +2,82 @@ import { accessSync, constants, readdirSync, realpathSync, statSync } from 'node
 import { homedir } from 'node:os'
 import { posix, win32 } from 'node:path'
 
-/** 桌面应用可能没有终端的 PATH。排除相对目录、当前目录和项目依赖中的启动器。 */
+// Windows Worker 的环境副本区分大小写，系统提供的变量名可能混写。
+function windowsValue(env, name) {
+  const key = Object.keys(env).find((key) => key.toUpperCase() === name && env[key])
+  return env[name] || (key && env[key])
+}
+
+function localDrive(path) {
+  return /^[a-z]:[\\/]/i.test(path) && !/[:;"<>|?*\x00-\x1f]/.test(path.slice(2))
+}
+
+/** 桌面应用可能没有终端的 PATH。仅补充本地安装目录，保留显式 PATH 的顺序。 */
 export function cliDirectories(platform = process.platform, env = process.env, home = homedir()) {
   const windows = platform === 'win32'
   const { dirname, isAbsolute, join, resolve, delimiter } = windows ? win32 : posix
-  const paths = (env.PATH || env.Path || '').split(delimiter)
+  const cwd = resolve(process.cwd()).toLowerCase()
+  const paths = ((windows ? windowsValue(env, 'PATH') : env.PATH) || '').split(delimiter)
   const usable = (dir) =>
-    isAbsolute(dir) && !dir.includes(delimiter) &&
-    (!windows || /^[a-z]:[\\/]/i.test(dir)) &&
-    resolve(dir).toLowerCase() !== resolve(process.cwd()).toLowerCase() &&
+    isAbsolute(dir) && !dir.includes(delimiter) && !/[\x00-\x1f]/.test(dir) &&
+    (!windows || localDrive(dir)) &&
+    resolve(dir).toLowerCase() !== cwd &&
     !/[\\/]node_modules[\\/]\.bin(?:[\\/]|$)/i.test(resolve(dir))
+  const managers = []
   if (windows) {
-    if (env.APPDATA) paths.push(join(env.APPDATA, 'npm'))
-    if (env.LOCALAPPDATA) paths.push(join(env.LOCALAPPDATA, 'Programs', 'Orca', 'resources', 'bin'))
-    if (env.ProgramFiles) paths.push(join(env.ProgramFiles, 'nodejs'), join(env.ProgramFiles, 'Orca', 'resources', 'bin'))
+    const roaming = windowsValue(env, 'APPDATA') || join(home, 'AppData', 'Roaming')
+    const local = windowsValue(env, 'LOCALAPPDATA') || join(home, 'AppData', 'Local')
+    paths.push(join(roaming, 'npm'), join(local, 'Volta', 'bin'))
+    for (const base of [join(local, 'Programs'), windowsValue(env, 'PROGRAMFILES'), windowsValue(env, 'PROGRAMFILES(X86)')]) {
+      if (base) paths.push(join(base, 'nodejs'), join(base, 'Orca', 'resources', 'bin'))
+    }
     paths.push(join(home, '.local', 'bin'), join(home, '.npm-global'))
-    const unquoted = paths.map((dir) => dir.replace(/^"([^"]+)"$/, '$1'))
-    return [...new Set(unquoted.filter(usable))]
+    managers.push([join(roaming, 'fnm/node-versions'), 'installation'])
+  } else {
+    paths.push(join(home, '.local/bin'), join(home, '.npm-global/bin'), join(home, '.volta/bin'))
+    if (platform === 'darwin') {
+      paths.push('/opt/homebrew/bin')
+      for (const prefix of ['/opt/homebrew', '/usr/local']) {
+        paths.push(join(prefix, 'opt/node@24/bin'), join(prefix, 'opt/node@22/bin'))
+      }
+      managers.push([join(home, 'Library/Application Support/fnm/node-versions'), 'installation/bin'])
+    }
+    paths.push('/usr/local/bin', '/usr/bin', '/bin')
+    if (platform === 'linux') paths.push('/snap/bin')
+    managers.push(
+      [join(home, '.nvm/versions/node'), 'bin'],
+      [join(home, '.local/share/fnm/node-versions'), 'installation/bin'],
+      [join(home, '.local/share/mise/installs/node'), 'bin'],
+      [join(home, '.asdf/installs/nodejs'), 'bin'],
+    )
   }
 
-  paths.push(join(home, '.local/bin'), join(home, '.npm-global/bin'), join(home, '.volta/bin'))
-  if (platform === 'darwin') paths.push('/opt/homebrew/bin', '/opt/homebrew/opt/node@22/bin', '/usr/local/opt/node@22/bin')
-  paths.push('/usr/local/bin', '/usr/bin', '/bin')
-  const dirs = new Set(paths.filter(usable))
+  const dirs = new Set()
+  /** 目录别名和版本管理器生成的路径同样不能指向项目启动器。 */
+  function addDirectory(dir) {
+    if (!usable(dir) || dirs.has(resolve(dir))) return
+    try {
+      if (!usable(realpathSync(dir))) return
+    } catch {
+      // 安装目录可能还未创建，查找工具时再检查文件权限。
+    }
+    dirs.add(resolve(dir))
+  }
+  for (const path of paths) addDirectory(windows ? path.trim().replace(/^"([^"]+)"$/, '$1') : path)
   for (const dir of [...dirs]) {
     try {
-      const bin = dirname(realpathSync(join(dir, 'node')))
+      const bin = dirname(realpathSync(join(dir, windows ? 'node.exe' : 'node')))
       if (usable(bin)) dirs.add(bin)
     } catch {
       // 该目录没有 Node。
     }
   }
-  for (const [root, suffix] of [
-    ['.nvm/versions/node', 'bin'],
-    ['.local/share/fnm/node-versions', 'installation/bin'],
-    ['Library/Application Support/fnm/node-versions', 'installation/bin'],
-    ['.local/share/mise/installs/node', 'bin'],
-    ['.asdf/installs/nodejs', 'bin'],
-  ]) {
-    const base = join(home, root)
+  for (const [base, suffix] of managers) {
     if (!usable(base)) continue
     try {
       const versions = readdirSync(base).filter((v) => /^v?\d+\.\d+\.\d+$/.test(v))
       versions.sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))
-      for (const version of versions) dirs.add(join(base, version, suffix))
+      for (const version of versions) addDirectory(join(base, version, suffix))
     } catch {
       // 版本管理器按需安装。
     }
@@ -71,7 +103,7 @@ export function resolveCli(program, args, dirs, platform = process.platform) {
       accessSync(file, mode)
       return statSync(file).isFile()
     } catch (error) {
-      if (error.code === 'EACCES') denied = true
+      if (error.code === 'EACCES' || error.code === 'EPERM') denied = true
       return false
     }
   }
@@ -91,8 +123,8 @@ export function resolveCli(program, args, dirs, platform = process.platform) {
       // 仅允许固定的本机 Agent 查询走 Orca 的批处理入口，绝不拼接用户数据。
       if (program === 'orca' && args.length === 3 && args.join(' ') === 'agent installed --json') {
         const launcher = win32.join(dir, 'orca.cmd')
-        const root = process.env.SystemRoot || 'C:\\Windows'
-        if (!/["%!^&|<>\r\n]/.test(launcher) && exists(launcher, constants.R_OK)) {
+        const root = windowsValue(process.env, 'SYSTEMROOT') || 'C:\\Windows'
+        if (localDrive(root) && localDrive(launcher) && !/[%!^&]/.test(launcher) && exists(launcher, constants.R_OK)) {
           return {
             file: win32.join(root, 'System32', 'cmd.exe'),
             args: ['/d', '/s', '/c', '""' + launcher + '" agent installed --json"'],

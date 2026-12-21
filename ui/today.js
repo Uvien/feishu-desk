@@ -5,6 +5,13 @@
   const needsAction = (r) => r.state === 'waiting' || r.state === 'blocked'
   const titleOf = (item) => item.title || '未命名工作项'
 
+  // 切页后首页仍在 DOM 中，复用待办页唯一的重试按钮，避免隐藏的入口截走操作。
+  document.getElementById('overview').addEventListener('click', (event) => {
+    if (!event.target.closest('.td-refresh')) return
+    const refresh = document.querySelector('#rows [data-do="retry"]') || document.getElementById('sync')
+    refresh.click()
+  })
+
   /** 飞书既有纯日期也有秒、毫秒和带时区的时间。纯日期不补零点。 */
   function clock(value) {
     const text = String(value ?? '').trim()
@@ -256,10 +263,49 @@
       </section>`
     }
 
-    const status = error ? '同步失败' : sync ? '正在同步…' : loaded
-    const alert = error ? `<div class="td-notice" role="alert">${icon('late', 16)}
+    /** 仅在同步结束且没有待办时引导；已有会话仍由主卡和侧栏展示。 */
+    function guide() {
+      const missing = /找不到\s*meegle|未安装\s*meegle|meegle\s*未安装/i.test(error)
+      const login = /未登录|登录已?过期|meegle auth login/i.test(error)
+      const setup = missing || login
+      let title = '暂无待办'
+      let hint = '在「我的待办」搜索框粘贴工作项链接，按回车即可打开。'
+      if (missing) {
+        title = '未找到 Meegle'
+        hint = '打开环境检查，查看安装命令。在终端安装并登录后，刷新待办。'
+      } else if (login) {
+        title = '请登录飞书项目'
+        hint = '在终端运行 meegle auth login，选择团队站点并登录，再刷新待办。'
+      } else if (error) {
+        title = /网络(?:连接)?(?:超时|异常|失败|中断|不可用)/.test(error) ? '网络连接异常' : '待办同步失败'
+        hint = error
+      }
+      const retryFirst = error && !setup
+      const refresh = `<button type="button" class="td-refresh ${retryFirst ? 'primary' : 'td-link'}">
+        ${icon('sync', 15)}刷新待办</button>`
+      const next = error
+        ? button('diagnostics', icon('pulse', 16) + '环境检查', setup ? 'primary' : 'td-link')
+        : button('group:all', icon('layers', 16) + '我的待办', 'primary')
+      const tools = `<div class="td-art"><div class="td-paper">
+        <div class="td-paper-head">${icon('workspace', 16)}<span>本机工具</span></div>
+        ${button('page:weekly', icon('report', 16) + '写周报草稿' + icon('arrow', 14), 'td-slip')}
+        ${button('manageViews', icon('filter', 16) + '管理栏目' + icon('arrow', 14), 'td-slip')}
+      </div></div>`
+      return `<section class="td-guide ${focus ? 'td-panel' : 'td-hero'}">
+        <div class="td-story${error ? ' td-notice' : ''}">
+          <div role="${error ? 'alert' : 'status'}">
+            <div class="td-flag">${icon(error ? 'late' : 'check', 16)}飞书项目 · ${error ? '未同步' : '已同步'}</div>
+            <h2>${title}</h2><p>${esc(hint)}</p>
+          </div>
+          <div class="td-actions">${retryFirst ? refresh + next : next + refresh}</div>
+        </div>${focus ? '' : tools}
+      </section>`
+    }
+
+    const showGuide = !list.length && !partial && !sync
+    const status = showGuide ? '' : error ? '同步失败' : sync ? '正在同步…' : loaded
+    const alert = error && !showGuide ? `<div class="td-notice" role="alert">${icon('late', 16)}
       <span>${esc(error)}</span>${button('diagnostics', '环境检查', 'secondary')}</div>` : ''
-    const empty = sync ? '正在读取飞书待办…' : '暂无待办，可在待办页粘贴工作项链接。'
     const notice = problem || loading
       ? `<div class="td-message" role="status">${problem ? esc(problem) : '正在读取派发记录…'}
           ${problem ? button('page:agents', '查看会话 ' + icon('arrow', 14), 'td-link') : ''}</div>` : ''
@@ -272,12 +318,12 @@
       </div>
       ${alert}${hero()}
       <div class="td-layout">
-        <section class="td-panel td-board" aria-label="优先待办">
+        ${showGuide ? guide() : `<section class="td-panel td-board" aria-label="优先待办">
           <div class="wb-summary td-filters" role="group" aria-label="筛选已加载的待办">${filters()}</div>
           ${tasks.slice(0, 8).map(row).join('')}
-          ${!list.length && !error ? `<p class="td-message" role="status">${empty}</p>` : ''}
+          ${!list.length && sync ? '<p class="td-message" role="status">正在读取飞书待办…</p>' : ''}
           ${tasks.length > 8 || partial ? button('group:all', '查看全部待办 ' + icon('arrow', 15), 'td-more') : ''}
-        </section>
+        </section>`}
         ${side ? `<aside class="td-side">${side}</aside>` : ''}
       </div>
     </div></div>`

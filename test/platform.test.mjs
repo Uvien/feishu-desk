@@ -21,13 +21,49 @@ function fixtures(t, files) {
   syncBuiltinESMExports()
 }
 
-test('Windows 排除相对路径、项目依赖和网络共享，识别 npm 个人目录', () => {
+test('Windows 排除相对路径、项目依赖和网络共享，识别 npm 个人目录', (t) => {
+  fixtures(t, [])
+  t.mock.method(fs, 'realpathSync', (file) => file)
+  t.mock.method(fs, 'readdirSync', () => [])
+  syncBuiltinESMExports()
   const dirs = cliDirectories('win32', {
     Path: '.;\\\\host\\bin;"C:\\app\\node_modules\\.bin";"' + bin + '"',
     APPDATA: win32.dirname(npm),
   }, 'C:\\Users\\示例')
   assert.ok(dirs.includes(bin) && dirs.includes(npm))
   assert.equal(dirs.some(d => d.startsWith('\\\\') || d.includes('node_modules') || d === '.'), false)
+})
+
+test('Windows 精简环境支持默认 npm、Volta、fnm 与大小写混写的系统目录', (t) => {
+  fixtures(t, [])
+  t.mock.method(fs, 'realpathSync', (file) => file)
+  t.mock.method(fs, 'readdirSync', () => ['v22.2.1', 'v22.10.0', '..'])
+  syncBuiltinESMExports()
+  const dirs = cliDirectories('win32', {
+    pAtH: ' "' + bin + '" ;C:\\bad"dir;C:\\bad\npath',
+    PROGRAMFILES: 'D:\\应用',
+  }, 'C:\\Users\\示例')
+  assert.equal(dirs[0], bin)
+  assert.ok(dirs.includes(npm))
+  assert.ok(dirs.includes('D:\\应用\\nodejs'))
+  assert.ok(dirs.includes('C:\\Users\\示例\\AppData\\Local\\Volta\\bin'))
+  assert.ok(dirs.at(-2).endsWith('fnm\\node-versions\\v22.10.0\\installation'))
+  assert.ok(!dirs.some((dir) => dir.includes('bad')))
+})
+
+test('排除指向项目依赖和当前目录的软链，补齐 Homebrew 和 Linux 桌面目录', (t) => {
+  fixtures(t, [])
+  t.mock.method(fs, 'realpathSync', (file) => {
+    if (file === '/alias') return '/work/node_modules/.bin'
+    if (file === '/here') return process.cwd()
+    return file
+  })
+  t.mock.method(fs, 'readdirSync', () => [])
+  syncBuiltinESMExports()
+  const dirs = cliDirectories('darwin', { PATH: '/alias:/here:/safe' }, '/sample')
+  assert.equal(dirs[0], '/safe')
+  assert.ok(dirs.includes('/opt/homebrew/opt/node@24/bin'))
+  assert.ok(cliDirectories('linux', {}, '/sample').includes('/snap/bin'))
 })
 
 test('Windows 的 npm 启动脚本由 Node 直接执行，用户参数不进入命令解释器', (t) => {

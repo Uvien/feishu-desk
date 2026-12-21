@@ -60,7 +60,12 @@
         return '<strong>' + (stars || under) + '</strong>'
       },
     )
-    return formatted.replace(/\0(\d+)\0/g, (_, i) => '<code>' + snippets[i] + '</code>')
+    return formatted
+      .replace(
+        /【(图片|附件|画板|视频|音频|嵌入表格)未展开(?:，需在原文查看)?】/g,
+        '<span class="reader-missing">$1未展开</span>',
+      )
+      .replace(/\0(\d+)\0/g, (_, i) => '<code>' + snippets[i] + '</code>')
   }
 
   /** 使用缩进栈处理混排列表，限制极端缩进带来的 DOM 深度。 */
@@ -145,7 +150,7 @@
   }
 
   /** 先限制输入规模，再逐块生成排版。预览标题由弹层承载，详情保留全部标题。 */
-  function markup(text, title = '', partial = false) {
+  function markup(text, title = '', partial = false, summary = '') {
     const source = typeof text === 'string' ? text : ''
     const lines = clip(source, MAX_TEXT)
       .replace(/^\uFEFF/, '')
@@ -209,7 +214,12 @@
       }
     }
     if (!html.length) html.push('<div class="hint">没有可读正文。</div>')
-    const note = budget.truncated ? '<div class="reader-note">内容已截断，完整内容请查看原文。</div>' : ''
+    const warnings = [budget.truncated && '内容已截断', summary].filter(Boolean)
+    const note = warnings.length
+      ? '<div class="reader-note">' + escape(warnings.join('。')) + '。请查看原文核对。</div>'
+      : ''
+    if (budget.truncated && title && source.trim())
+      html.push('<div class="reader-note">预览到此为止，点击下方「查看原文」继续阅读。</div>')
     return '<div class="prose">' + note + html.join('') + '</div>'
   }
 
@@ -263,7 +273,7 @@
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       if (node.nodeType === 1) {
         if (!node.matches('strong,em,del,code')) text += '\n'
-      } else if (!node.parentElement.matches('.reader-note,.hint')) {
+      } else if (!node.parentElement.matches('.reader-note,.reader-missing,.hint')) {
         nodes.push({ node, offset: text.length })
         text += node.data
       }
@@ -417,7 +427,13 @@
     const title = caption(doc?.title) || caption(label) || '文档预览'
     const revision = caption(doc?.revision)
     const info = [revision ? '版本 ' + revision : '版本未知']
-    if (Number.isSafeInteger(doc?.mediaCount) && doc.mediaCount > 0)
+    const counts = []
+    for (const type of ['图片', '附件', '嵌入表格', '画板', '视频', '音频']) {
+      const count = doc?.unexpanded?.[type]
+      if (Number.isSafeInteger(count) && count > 0) counts.push(type + ' ' + count + ' 处')
+    }
+    const summary = counts.length ? counts.join('、') + '未展开' : ''
+    if (!summary && Number.isSafeInteger(doc?.mediaCount) && doc.mediaCount > 0)
       info.push(doc.mediaCount + ' 处素材未展开')
     if (checked) info.push('已选用正文')
     const body = `<div class="reader-tools">
@@ -436,7 +452,7 @@
     </div>
     <div class="reader-paper">
       ${comparison(doc?.diff, revision, esc)}
-      <div class="copy">${markup(doc?.content, title, doc?.truncated)}</div>
+      <div class="copy">${markup(doc?.content, title, doc?.truncated, summary)}</div>
     </div>`
     const id = Number.isSafeInteger(index) && index >= 0 ? String(index) : ''
     const attr = `type="button" data-index="${id}"${id ? '' : ' disabled'}`

@@ -125,6 +125,19 @@ test('预览沿用宿主弹层，标题不重复，底部动作均传入文档�
   assert.match(checked.footer, /取消选用/)
 })
 
+test('缺失摘要只采信已知分类和正整数，代码中的占位文本保持原样', () => {
+  const { body } = preview({
+    content: '甲【图片未展开】乙【嵌入表格未展开，需在原文查看】\n`【图片未展开】`',
+    unexpanded: { 图片: 1, 嵌入表格: 1, 附件: -1, 画板: '2', '<未知>': 1 },
+    truncated: true,
+  })
+  assert.match(body, /内容已截断.*图片 1 处、嵌入表格 1 处.*查看原文/)
+  assert.equal(body.match(/class="reader-missing"/g).length, 2)
+  assert.match(body, /<code>【图片未展开】<\/code>.*预览到此为止/)
+  assert.doesNotMatch(body, /附件|画板|未知/)
+  assert.match(preview({ content: '甲\n'.repeat(6001) }).body, /预览到此为止/)
+})
+
 test('对比区分增删、空行、截断和无差异，版本与差异文本均转义', () => {
   const diff = { previous: '<svg>', removed: ['<img>', ''], added: ['<script>'], truncated: true }
   const { body } = preview({ revision: '<b>', diff })

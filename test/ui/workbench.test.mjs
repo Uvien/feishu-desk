@@ -10,6 +10,14 @@ const url = new URL('../../dist/preview.html', import.meta.url).href
 /** 首屏请求前模拟工具状态，分类读写仍走离线预览的存储。 */
 function firstUse() {
   const state = window.setupTest = { mode: 'missing', loads: 0 }
+  Object.defineProperty(navigator, 'clipboard', {
+    value: {
+      async writeText(text) {
+        if (state.denyCopy) throw new Error('禁止写入')
+        state.copied = text
+      },
+    },
+  })
   const item = { id: '101', projectKey: 'example', title: '示例工作项', type: 'Incident', node: 'In Progress' }
   let demo
   Object.defineProperty(window, 'deskDemo', {
@@ -28,10 +36,13 @@ function firstUse() {
     if (name === 'rules' && input.developing && state.failSave) throw new Error('保存失败，请重试。')
     if (name !== 'diagnostics') return demo(name, input)
     if (state.mode === 'error') throw new Error('检查服务暂不可用')
+    if (state.mode === 'empty') return null
     if (state.mode === 'pending') await new Promise(resolve => { state.resume = resolve })
     const messages = {
       missing: '找不到 meegle，请检查安装路径并重启 Orca。',
       node: '找不到 Node.js，请检查安装路径并重启 Orca。',
+      timeout: 'meegle 检查超时，请稍后重试。',
+      status: '请在终端运行 meegle auth status --format json 检查项目登录。<b>示例</b>',
       login: '飞书项目未登录或已过期，请运行 meegle auth login。',
       ready: '飞书项目已登录。',
     }
@@ -53,13 +64,40 @@ async function checkSetup(p, show) {
     await p.evaluate(value => { window.setupTest.mode = value }, mode)
     await p.click('#setup-retry')
   }
-  assert.match(await project.innerText(), /npm install -g @lark-project\/meegle/)
-  await p.locator('.wb-probe summary').last().click()
-  assert.match(await p.innerText('#drawer'), /lark-cli config init/)
+  assert.match(await p.innerText('#drawer'), /查看待办只需连接飞书项目/)
+  assert.equal(await p.locator('.wb-probe summary', { hasText: '可选' }).count(), 2)
+  assert.equal(await p.locator('.wb-probe[open]').count(), 0)
+  const install = 'npm install -g @lark-project/meegle@1.0.1'
+  assert.deepEqual(await project.locator('code').allTextContents(), [install, 'meegle auth login'])
+  await project.getByRole('button', { name: '复制「安装 Meegle」命令' }).click()
+  assert.equal(await p.evaluate(() => window.setupTest.copied), install)
+  assert.match(await project.innerText(), /已复制/)
+  const docs = p.locator('.wb-probe', { hasText: '飞书云文档' })
+  await docs.locator('summary').click()
+  const authorize = 'lark-cli auth login --scope "docx:document:readonly wiki:node:retrieve"'
+  assert.deepEqual(await docs.locator('code').allTextContents(), [
+    'npm install -g @larksuite/cli@1.0.60', 'lark-cli config init', authorize,
+  ])
+  await docs.getByRole('button', { name: '复制「授权只读访问」命令' }).click()
+  assert.equal(await p.evaluate(() => window.setupTest.copied), authorize)
+  await p.evaluate(() => { window.setupTest.denyCopy = true })
+  await project.getByRole('button', { name: '复制「登录飞书项目」命令' }).click()
+  assert.equal(await p.evaluate(() => window.getSelection().toString()), 'meegle auth login')
+  assert.match(await project.innerText(), /Ctrl\+C/)
   await show('missing')
   await retry('node')
   assert.match(await project.innerText(), /Node\.js/)
   assert.equal(await project.locator('code').count(), 0)
+  await retry('timeout')
+  assert.match(await project.innerText(), /检查超时/)
+  assert.equal(await project.locator('code').count(), 0)
+  await retry('status')
+  assert.match(await project.innerText(), /检查项目登录/)
+  assert.equal(await project.locator('b').count(), 0)
+  assert.deepEqual(await project.locator('code').allTextContents(), [
+    'meegle auth status --format json', 'meegle auth login',
+  ])
+  assert.equal(await p.innerText('#setup-finish'), '稍后连接')
   await retry('login')
   assert.deepEqual(await project.locator('code').allTextContents(), ['meegle auth login'])
   await p.click('#setup-finish')
@@ -68,14 +106,20 @@ async function checkSetup(p, show) {
   await p.evaluate(() => { window.setupTest.mode = 'pending' })
   await p.click('#diagnose')
   assert.equal(await p.isDisabled('#setup-retry'), true)
+  assert.match(await p.innerText('#setup-results'), /正在检查/)
+  await show('checking')
   await p.keyboard.press('Escape')
   await p.evaluate(() => { window.setupTest.mode = 'error' })
   await p.click('#diagnose')
   assert.match(await p.innerText('#drawer'), /检查服务暂不可用/)
   assert.doesNotMatch(await p.innerText('#drawer'), /正在检查/)
+  await retry('empty')
+  assert.match(await p.innerText('#setup-results'), /未收到/)
+  assert.equal(await p.isEnabled('#setup-retry'), true)
   await retry('ready')
   assert.equal(await p.locator('.wb-probe [data-state="done"]').count(), 1)
   assert.equal(await p.innerText('#setup-finish'), '刷新待办')
+  await show('ready')
   await p.click('#setup-finish')
   await p.click('.td-row .td-main')
   await p.waitForSelector('#detail .subject-meta')
@@ -138,7 +182,7 @@ try {
       const bad = await p.evaluate(() =>
         [
           ...document.querySelectorAll(
-            'body,main,header,.wb-screen,.wb-grid,.wb-row,#desk-tabs,.wb-panel,.wb-summary,.wb-page,.dw-page,.dw-layout,.dw-bar,.dv-form,.appbar,.wb-heading,#customViews,dialog[open],dialog[open] .scroll,.wb-probe,.setup-instructions code,.setup-rule,.foot',
+            'body,main,header,.wb-screen,.wb-grid,.wb-row,#desk-tabs,.wb-panel,.wb-summary,.wb-page,.dw-page,.dw-layout,.dw-bar,.dv-form,.appbar,.wb-heading,#customViews,dialog[open],dialog[open] .scroll,.wb-probe,.setup-command,.setup-command code,.setup-rule,.foot',
           ),
         ]
           .filter((el) => el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 2)
@@ -201,6 +245,7 @@ try {
     await click('diagnostics')
     await p.waitForSelector('.wb-probe')
     assert.equal(await p.locator('.wb-probe').count(), 3)
+    await show('setup')
     await p.keyboard.press('Escape')
     await click('page:history')
     await click('clear')
@@ -211,6 +256,10 @@ try {
     if (width === 390) {
       await p.click('#theme')
       await show('dark-home')
+      await p.click('#diagnose')
+      await p.waitForSelector('.wb-probe')
+      await show('dark-setup')
+      await p.keyboard.press('Escape')
     }
     if (width === 320) await checkSetup(p, show)
     assert.deepEqual(errors, [])

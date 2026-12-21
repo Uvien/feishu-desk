@@ -127,6 +127,34 @@ test('混合 Markdown 与 XML 的正文标注图片和嵌入表格，跳过围�
   assert.doesNotMatch(result.content, /FAKE/)
 })
 
+test('按内容类型统计缺失位置，引用和播放器不重复计算', async () => {
+  const content = [
+    '<board/><attachment/><video><source/><source/></video><audio/>',
+    '<cite file_type = "BITABLE"/><sheet/><image/>![示例][ref]',
+    '[ref]: ' + doc,
+    '<!-- <file/> --><pre><code><img/>![示例](demo)</code></pre>',
+    '```xml\n```xml\n<sheet/>\n```',
+  ].join('\n')
+  const result = await fakeFetch({ content })
+  assert.equal(result.mediaCount, 6)
+  assert.deepEqual(result.unexpanded, { 画板: 1, 附件: 1, 视频: 1, 音频: 1, 嵌入表格: 2, 图片: 2 })
+  assert.doesNotMatch(result.content, /ExampleA|<file\/>/)
+  assert.match(result.content, /<img\/>!\[示例\]/)
+})
+
+test('普通链接仅保留标签，文档片段带声明也要提示截断', async () => {
+  const content = `<?xml version="1.0"?><excerpt><p>[附件](${doc}) <a href="${wiki}">表格</a> ${doc}</p></excerpt>`
+  const result = await fakeFetch({ content })
+  assert.equal(result.content, '〔链接〕附件 〔链接〕表格 〔链接〕')
+  assert.equal(result.truncated, true)
+  assert.equal(result.mediaCount, 0)
+  assert.equal(result.unexpanded, undefined)
+  const links = await fakeFetch({ content: `<${doc}|章节> [附录|${wiki}]` })
+  assert.equal(links.content, '〔链接〕章节 〔链接〕附录')
+  assert.equal((await fakeFetch({ content: '正文', has_more: 'false' })).truncated, false)
+  await assert.rejects(fakeFetch({ data: { url: doc } }), /读取失败/)
+})
+
 test('普通表格保留可读单元格并注明布局限制', async () => {
   for (const content of [
     '<table><tr><td><p>单元格</p></td><td>二</td></tr></table>',
@@ -147,6 +175,10 @@ test('上游截断标志、局部片段、超长正文与空文档', async () =>
   )
   const result = await fakeFetch({ content: '甲'.repeat(99_999) + '😀' })
   assert.ok(result.truncated && result.content.length <= 100_000 && result.content.isWellFormed())
+  const boundary = await fakeFetch({ content: '甲'.repeat(99_999) + '<sheet/>' })
+  assert.equal(boundary.content.length, 99_999)
+  assert.equal(boundary.unexpanded.嵌入表格, 1)
+  assert.equal(boundary.truncated, true)
   assert.deepEqual(await fakeFetch({ content: '' }), {
     url: doc,
     title: '',

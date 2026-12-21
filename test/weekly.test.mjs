@@ -44,12 +44,22 @@ function setup(data = {}, globals = {}) {
       for (const [, name] of text.matchAll(/data-weekly="([^"]+)"/g)) {
         controls[name] = {
           value: '',
+          cloneNode() {
+            return { ...this, value: '' }
+          },
+          replaceWith(next) {
+            controls[name] = next
+          },
           classList: { toggle() {} },
           setAttribute(k, v) {
             this[k] = v
           },
           select() {
             this.selected = true
+          },
+          setSelectionRange(start, end) {
+            this.selectionStart = start
+            this.selectionEnd = end
           },
           focus() {},
           scrollIntoView() {},
@@ -230,6 +240,61 @@ test('跨周刷新后旧稿仍属于原日期，新周草稿独立', () => {
   assert.equal(controls.draft.value, '周日写的内容')
   click('current')
   assert.equal(controls.draft.value, '')
+})
+
+test('手写稿替换后可按周撤销，恢复原生成基准且不回滚进展，来回切换保留新版手改', () => {
+  const { controls, input, click, generate, refresh, mount } = setup()
+  const manual = '# 手写稿\n尾行\n'
+  input('draft', manual)
+  input('notes', '生成素材')
+  assert.equal(generate(), manual)
+  input('notes', '核对交付')
+  click('replace')
+  assert.equal(controls.draft.value, manual)
+  click('generate')
+  click('replace')
+  assert.match(controls.draft.value, /核对交付/)
+  const revised = controls.draft.value + '\n新版手改'
+  input('draft', revised)
+  click('previous')
+  assert.equal(controls.restore.hidden, true)
+  input('notes', '上周进展')
+  generate()
+  click('current')
+  refresh()
+  mount()
+  assert.equal(controls.restore.hidden, false)
+  click('restore')
+  assert.equal(controls.draft.value, manual)
+  assert.equal(controls.notes.value, '核对交付')
+  assert.equal(generate(), manual)
+  click('cancel')
+  click('restore')
+  assert.equal(controls.draft.value, revised)
+  click('previous')
+  assert.match(controls.draft.value, /上周进展/)
+})
+
+test('复制或导出尚未返回时切到同文的另一周，不选中或提示错误的草稿', async () => {
+  const copy = Promise.withResolvers()
+  const save = Promise.withResolvers()
+  const { controls, input, click, messages } = setup(
+    { orca: { files: { saveAs: () => save.promise } } },
+    { navigator: { clipboard: { writeText: () => copy.promise } } },
+  )
+  input('draft', '待确认')
+  const pending = [click('copy'), click('export')]
+  click('previous')
+  input('draft', '待确认')
+  assert.equal(controls.export.disabled, false)
+  copy.reject()
+  save.reject()
+  await Promise.all(pending)
+  assert.deepEqual(messages, [])
+  assert.ok(!controls.draft.selected)
+  click('current')
+  assert.equal(controls.draft.value, '待确认')
+  assert.equal(controls.export.disabled, false)
 })
 
 test('复制使用最新手改文本，剪贴板受限时选中原文供手动复制', async () => {

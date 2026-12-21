@@ -11,11 +11,16 @@
   ]
   // 草稿随编辑框和预览节点传递，关闭弹窗后不保留到下一次派发。
   const drafts = new WeakMap()
+  const byteLimit = 32 * 1024
+  const scopeWarning = '<div class="compose-risk">即使不勾选文档正文，也会传出工作项原始描述及其中的链接。</div>'
+  const encoder = new TextEncoder()
+  const bytes = (text) => encoder.encode(text ?? '').length
+  const size = (n) => (n < 1024 ? n + ' B' : (n / 1024).toFixed(1) + ' KiB')
 
   function workspaceField(icon) {
     return `<div>
       <div class="compose-heading">
-        <label for="ws">${icon('workspace', 16)}目标工作区</label>
+        <label for="ws">${icon('workspace', 16)}本机工作区</label>
         <div class="compose-filter">${icon('search', 14)}
           <input type="search" autocomplete="off" placeholder="筛选名称或分支" aria-label="按项目、工作区或分支筛选" aria-controls="ws">
         </div>
@@ -25,7 +30,7 @@
   }
 
   /** 筛选只缩小候选范围，清空关键词时恢复上次明确选中的工作区。 */
-  function setupWorkspace({ targets, option, data }, selected) {
+  function setupWorkspace({ targets, option, data }, selected, overLimit) {
     const search = $('.compose-filter input')
     const select = $('#ws')
     const agent = $('#agent')
@@ -38,9 +43,10 @@
 
     function updateTarget() {
       select.title = select.selectedOptions[0].textContent
+      const blocked = overLimit?.()
       // 预览或保存期间由宿主锁定按钮，改动筛选条件不能提前解锁。
       if (!submit.hasAttribute('aria-busy'))
-        submit.disabled = !select.value || (agent !== null && !agent.value)
+        submit.disabled = !select.value || (agent !== null && !agent.value) || !!blocked
     }
 
     function filter() {
@@ -66,6 +72,7 @@
     }
     if (agent) agent.onchange = updateTarget
     filter()
+    return updateTarget
   }
 
   function choose(ctx) {
@@ -97,8 +104,9 @@
   function trackLength(field) {
     const count = $('.compose-count')
     const update = () => {
-      count.textContent = `${field.value.length} / ${field.maxLength}`
-      count.classList.toggle('at-limit', field.value.length >= field.maxLength)
+      const left = field.maxLength - field.value.length
+      count.textContent = left <= 200 ? `还可输入 ${left} 字符` : `${field.value.length} / ${field.maxLength}`
+      count.classList.toggle('at-limit', left <= 200)
     }
     field.addEventListener('input', update)
     update()
@@ -109,8 +117,14 @@
     const { modal, esc, icon, option, templates, mode, draft, custom, targets, chosen, data, docs } = ctx
     const { agents } = targets
     const agent = chosen.agent || agents.find((a) => a.id === 'codex')?.id || agents[0]?.id
-    const count = docs.filter((d) => d.checked).length
-    const values = drafts.get($('.prompt')) || new Map()
+    const state = drafts.get($('.prompt')) || {
+      values: new Map(),
+      // 只允许调整本次已选正文，返回修改时仍可恢复刚取消的勾选。
+      files: docs.flatMap((entry, index) =>
+        entry.checked ? [{ index, entry, length: bytes(entry.doc?.content) }] : [],
+      ),
+    }
+    const { values, files } = state
     const modes = Object.entries(templates).map(
       ([key, [title]]) =>
         `<button type="button" data-mode="${esc(key)}">${icon('check', 14)}${esc(title)}</button>`,
@@ -129,25 +143,62 @@
             </select>
           </div>
         </div>
+        ${scopeWarning}
         <div>
           <div class="compose-heading">操作模板<span class="hint">切换时保留各自草稿</span></div>
           <div class="compose-modes" role="group" aria-label="操作模板">${modes.join('')}</div>
         </div>
         ${editor('instruction', '本次指令')}
-        <div class="compose-note hint">${icon('file', 15)}
-          <span>将附上工作项${count ? `和 ${count} 篇文档正文` : '，未勾选文档正文'}。下一步可核对完整提示词。</span>
-        </div>
+        ${materials(ctx, files, true)}
       </div>`,
-      `${cancel}<button type="button" class="primary" data-do="review">预览派发 ${icon('arrow', 15)}</button>`,
+      `<span class="compose-budget hint" role="status"></span>
+       ${cancel}<button type="button" class="primary" data-do="review">预览派发 ${icon('arrow', 15)}</button>`,
       data.item.title,
       'config',
     )
-    setupWorkspace(ctx, chosen.workspaceId || data.saved?.workspaceId || targets.currentId)
     const field = $('#instruction')
     const buttons = $('.compose-modes').querySelectorAll('[data-mode]')
     const update = trackLength(field)
-    drafts.set(field, values)
+    drafts.set(field, state)
     if (draft != null) values.set(mode, draft)
+
+    const description = bytes(data.item.description)
+    const budget = $('.compose-budget')
+    /** 仅按已知原文拦截必然超限的请求，变量展开和转义由宿主在预览时复核。 */
+    function overLimit() {
+      const selected = files.filter(({ entry }) => entry.checked)
+      const total = selected.reduce((sum, file) => sum + file.length, description + bytes(field.value.trim()))
+      const near = total >= 28 * 1024
+      let message = '上限 32 KiB，预览时另计变量展开、转义和附加字段'
+      if (selected.length > 20) message = '最多带入 20 篇，请取消部分正文'
+      else if (description > byteLimit) message = '原始描述超出 32 KiB，请在飞书精简后刷新'
+      else if (total > byteLimit)
+        message = selected.length
+          ? '超出 32 KiB，请取消部分正文或缩短指令'
+          : '超出 32 KiB，请缩短指令或精简原始描述'
+      else if (near) message = '接近 32 KiB，请为变量和附加字段预留空间'
+      const blocked = total > byteLimit || selected.length > 20
+      $('.compose-included').textContent = `${selected.length} 篇文档正文`
+      budget.textContent = `原文与指令 ${size(total)} · ${message}`
+      budget.classList.toggle('caution', near && !blocked)
+      budget.classList.toggle('err', blocked)
+      return blocked
+    }
+    const workspaceId = chosen.workspaceId || data.saved?.workspaceId || targets.currentId
+    const refresh = setupWorkspace(ctx, workspaceId, overLimit)
+    field.addEventListener('input', refresh)
+    for (const box of $('.compose-files').querySelectorAll('input')) {
+      box.onchange = () => {
+        // 沿用详情勾选入口同步清单和派发下标，正文已缓存，无需再次读取。
+        const source = document.querySelector(`#docrows input[data-select="${box.value}"]`)
+        if (source && !source.disabled) {
+          source.checked = box.checked
+          source.dispatchEvent(new Event('change', { bubbles: true }))
+        }
+        box.checked = docs[box.value].checked
+        refresh()
+      }
+    }
 
     function switchMode(key) {
       const previous = field.dataset.mode
@@ -161,6 +212,7 @@
           : '填写本次交给 Agent 的任务和限制条件'
       for (const b of buttons) b.setAttribute('aria-pressed', String(b.dataset.mode === key))
       update()
+      refresh()
     }
     for (const b of buttons) b.onclick = () => switchMode(b.dataset.mode)
     switchMode(mode)
@@ -236,26 +288,31 @@
     tick()
   }
 
-  /** 列出实际勾选的正文，保持与工作项中的文档顺序及缺省标题一致。 */
-  function materials({ data, docs, icon, esc }) {
+  /** 两步共用传出清单，确认页只展示最终勾选的正文。 */
+  function materials({ data, icon, esc }, files, editable = false) {
     const { item } = data
     const rows = []
-    docs.forEach(({ checked, doc, link }, index) => {
-      if (!checked) return
+    for (const { entry: { checked, doc, link }, index, length } of files) {
+      if (!editable && !checked) continue
       const name = doc?.title || link?.title || '关联文档 ' + (index + 1)
       const missing = [
         doc?.truncated && '内容已截断',
         doc?.mediaCount && `${doc.mediaCount} 处素材未展开`,
       ].filter(Boolean)
-      rows.push(`<li>${icon('file', 16)}
+      const control = editable
+        ? `<input type="checkbox" value="${index}" aria-label="带入正文 ${esc(name)}" ${checked ? 'checked' : ''}>`
+        : icon('file', 16)
+      rows.push(`<li>${control}
         <span class="grow">${esc(name)}${missing.length ? `<span class="compose-missing">${esc(missing.join(' · '))}</span>` : ''}</span>
-        ${doc?.revision ? `<span class="hint">版本 ${esc(doc.revision)}</span>` : ''}
+        <span class="hint">${doc?.revision ? '版本 ' + esc(doc.revision) + ' · ' : ''}${size(length)}</span>
       </li>`)
-    })
+    }
     return `<div>
-      <div class="compose-heading">随附资料<span class="hint">工作项 · ${rows.length} 篇文档正文</span></div>
+      <div class="compose-heading">传出范围<span class="compose-included hint">${rows.length} 篇文档正文</span></div>
+      ${editable ? '' : scopeWarning}
+      <p class="compose-fields hint">包含本次指令、工作项编号、标题、链接、项目、类型、状态和节点。${rows.length ? '勾选的文档会附上标题、链接、版本和正文。' : ''}</p>
       <ul class="compose-files">
-        <li>${icon('task', 16)}<span class="grow"><code>#${esc(item.id)}</code> ${esc(item.title || '未命名工作项')}</span></li>
+        ${editable ? '' : `<li>${icon('task', 16)}<span class="grow"><code>#${esc(item.id)}</code> ${esc(item.title || '未命名工作项')}</span></li>`}
         ${rows.join('')}
       </ul>
     </div>`
@@ -265,26 +322,28 @@
     const { modal, icon, esc, targets, chosen, demo, prompt, expires } = ctx
     const ws = targets.workspaces.find((w) => w.id === chosen.workspaceId)
     const agent = targets.agents.find((a) => a.id === chosen.agent)
-    const values = drafts.get($('#instruction'))
+    const state = drafts.get($('#instruction'))
+    const length = bytes(prompt)
     modal(
       '确认派发',
       `<div class="compose">
         <div class="compose-route">
           <div>
-            <div>${icon('workspace', 16)}目标工作区</div>
+            <div>${icon('workspace', 16)}本机工作区</div>
             <strong>${ws?.project && ws.project !== ws.name ? esc(ws.project) + ' / ' : ''}${esc(ws?.name || chosen.workspaceId)}</strong>
-            ${ws?.branch ? `<code>${esc(ws.branch)}</code>` : ''}
+            <code>${ws?.branch ? '分支 ' + esc(ws.branch) : '未提供分支'} · ID ${esc(chosen.workspaceId)}</code>
           </div>
           ${icon('arrow', 18)}
           <div>
             <div>${icon('agent', 16)}本机 Agent</div>
             <strong>${esc(agent?.name || chosen.agent)}</strong>
+            <code>ID ${esc(chosen.agent)}</code>
           </div>
         </div>
-        ${materials(ctx)}
-        <div class="compose-risk">请确认资料和链接可共享，且不含密钥。Agent 可能执行命令或修改工作区文件。</div>
+        ${materials(ctx, state.files)}
+        <div class="compose-risk">请核对工作区和 Agent，确认资料及链接可共享、不含密钥。启动后 Agent 可能执行命令或修改文件。</div>
         <details class="compose-preview" open>
-          <summary>完整提示词<span class="compose-count">${prompt.length} 字符</span>
+          <summary>完整提示词<span class="compose-count">${length} B / 32 KiB</span>
             <span class="grow"></span><span class="compose-expand">展开</span><span class="compose-collapse">收起</span>${icon('back', 14)}
           </summary>
           <pre class="prompt" tabindex="0" aria-label="完整提示词"></pre>
@@ -298,7 +357,13 @@
     )
     const preview = $('.prompt')
     preview.textContent = prompt
-    if (values) drafts.set(preview, values)
+    drafts.set(preview, state)
+    if (length > byteLimit) {
+      $('[data-do="send"]').disabled = true
+      $('.compose-expiry').classList.add('err')
+      $('.compose-expiry').textContent = '超过 32 KiB，请返回减少正文或缩短指令'
+      return
+    }
     trackExpiry(expires ?? (demo ? Date.now() + 120_000 : 0))
   }
 
