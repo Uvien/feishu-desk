@@ -186,6 +186,16 @@
 .dw-paper .dw-bar {
   padding-bottom: 7px;
 }
+.dw-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: space-between;
+}
+.dw-status button {
+  flex: none;
+  font-weight: 600;
+}
 .dw-paper textarea {
   min-height: 280px;
   height: clamp(340px, 100dvh - 338px, 860px);

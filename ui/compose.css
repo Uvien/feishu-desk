@@ -12,7 +12,6 @@
 .compose-heading,
 .compose-heading label,
 .compose-filter,
-.compose-note,
 .compose-files li,
 .compose-route > div > div,
 .compose-preview summary {
@@ -35,7 +34,6 @@
   margin: 0;
 }
 .compose-heading label svg,
-.compose-note svg,
 .compose-files svg {
   color: var(--accent);
 }
@@ -158,11 +156,13 @@
 .compose-expiry.ending:not(.err) {
   color: var(--warn);
 }
-.compose-note {
-  align-items: flex-start;
-  margin-top: -7px;
+.compose-budget {
+  flex: 1 1 204px;
+  font-variant-numeric: tabular-nums;
 }
-.compose-note svg,
+.compose-fields {
+  margin-top: 5px;
+}
 .compose-files svg {
   margin-top: 2px;
 }
@@ -224,6 +224,18 @@
 }
 .compose-files li + li {
   border-top: 1px solid var(--line);
+}
+.compose-files input {
+  flex: none;
+  margin: 2px 0 0;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.compose-files li:has(input:not(:checked)) {
+  color: var(--muted);
+  text-decoration: line-through;
 }
 .compose-files li:last-child {
   padding-bottom: 0;
@@ -317,12 +329,17 @@
     min-height: 0;
   }
   .compose-route {
-    gap: 10px;
+    gap: 8px;
     padding: 12px;
-    grid-template-columns: minmax(0, 1.35fr) auto minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .compose-route > svg {
+    display: none;
   }
   .compose-route strong {
     font-size: 14px;
+    display: inline;
+    margin-right: 6px;
   }
 }
 @container compose (max-width: 350px) {
@@ -347,6 +364,7 @@
     padding-inline: 7px;
   }
   .compose-expiry,
+  .compose-budget,
   .compose-expiry.err {
     flex-basis: 100%;
   }

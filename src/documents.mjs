@@ -106,36 +106,50 @@ export function extractDocuments(description) {
 /** Markdown 导出仍会夹带 DocxXML。只转换可读内容，不追踪素材地址或外部表格。 */
 function renderContent(raw) {
   let mediaCount = 0
+  const unexpanded = {}
   let hasTable = false
   let inRow = false
   let inPre = false
+  let player = ''
   const lists = []
   const media = {
     img: '图片',
     image: '图片',
     whiteboard: '画板',
+    board: '画板',
     source: '附件',
     file: '附件',
+    attachment: '附件',
     video: '视频',
+    audio: '音频',
+    sheet: '嵌入表格',
+    sheets: '嵌入表格',
+    bitable: '嵌入表格',
+    base_ref: '嵌入表格',
   }
   const styles = { b: '**', strong: '**', em: '*', i: '*', del: '~~', code: '`' }
 
   function placeholder(type) {
+    unexpanded[type] = (unexpanded[type] ?? 0) + 1
+    // 嵌入表格独立计数，避免改变派发和资料列表中媒体数的含义。
+    if (type === '嵌入表格') return '【嵌入表格未展开，需在原文查看】'
     mediaCount++
     return '【' + type + '未展开】'
   }
 
   function renderTag(rawTag, close, name) {
     const tag = name.toLowerCase()
+    if (inPre && tag !== 'pre') return tag === 'code' ? '' : rawTag
+    // 播放器的多个候选源属于同一段音视频。
+    if (tag === 'video' || tag === 'audio') player = close || rawTag.endsWith('/>') ? '' : tag
+    if (player && tag === 'source') return ''
     if (Object.hasOwn(media, tag)) return close ? '' : placeholder(media[tag])
-    if (
-      tag === 'sheet' ||
-      tag === 'bitable' ||
-      tag === 'base_ref' ||
-      (tag === 'cite' && /\bfile-type=["'](?:sheets?|bitable)["']/i.test(rawTag))
-    ) {
-      return close ? '' : '【嵌入表格未展开，需在原文查看】'
+    if (tag === 'cite' && !close) {
+      const type = rawTag.match(/\sfile[-_]type\s*=\s*["']([\w-]+)["']/i)?.[1].toLowerCase()
+      if (Object.hasOwn(media, type)) return placeholder(media[type])
+      if (type || /\s(?:href|url|token)\s*=/i.test(rawTag)) return '〔链接〕'
     }
+    if ((tag === 'a' || tag === 'link') && /\s(?:href|url)\s*=/i.test(rawTag)) return '〔链接〕'
     if (tag === 'table') hasTable = true
     if (tag === 'tr') {
       inRow = !close
@@ -156,7 +170,6 @@ function renderContent(raw) {
       inPre = !close
       return '\n```\n'
     }
-    if (tag === 'code' && inPre) return ''
     if (Object.hasOwn(styles, tag)) return styles[tag]
     if (tag === 'blockquote' || tag === 'callout') return close ? '\n' : '\n> '
     if (tag === 'br') return '\n'
@@ -165,7 +178,7 @@ function renderContent(raw) {
   }
 
   const xml =
-    /^\s*(?:<\?xml[^>]*>\s*)?<(?:title|fragment|document|p|h\d|ul|ol|table|grid|callout|pre)\b/i.test(raw)
+    /^\s*(?:<\?xml[^>]*>\s*)?<(?:title|fragment|excerpt|document|p|h\d|ul|ol|table|grid|callout|pre)\b/i.test(raw)
   const text = raw
     .replace(/\r\n?/g, '\n')
     .replace(/^\uFEFF/, '')
@@ -174,17 +187,23 @@ function renderContent(raw) {
   let fence = ''
   const lines = text.split('\n').map((line) => {
     const marker = line.match(/^ {0,3}(`{3,}|~{3,})/)?.[1]
-    if (fence || marker) {
+    if (fence || (marker && !inPre)) {
       if (!fence) fence = marker
-      else if (marker?.startsWith(fence)) fence = ''
+      else if (marker?.startsWith(fence) && line.trim() === marker) fence = ''
       return line
     }
-    if (/^\s*(?:\|\s*)?:?-{3,}:?\s*\|/.test(line)) hasTable = true
+    if (!inPre && /^\s*\[[^\[\]]+\]:\s*<?https?:\/\//i.test(line)) return ''
+    if (!inPre && /^\s*(?:\|\s*)?(?::?-{3,}:?\s*\|\s*)+(?::?-{3,}:?)?\s*$/.test(line)) hasTable = true
     const converted = line.replace(
-      /`[^`\n]+`|(?<!\\)!\[[^\]\n]*\](?:\((?:[^()\n]|\([^()\n]*\))*\)|\[[^\]\n]*\])|(?<!\\)<(\/?)([a-z][\w-]*)(?:\s[^<>]*?)?\/?>/gi,
-      (raw, close, name) => {
+      /`[^`\n]+`|<!--.*?-->|(?<!\\)!?\[[^\[\]\n]*\](?:\((?:[^()\n]|\([^()\n]*\))*\)|\[[^\]\n]*\])|(?<!\\)<(\/?)([a-z][\w-]*)(?:\s[^<>]*?)?\/?>|<https?:\/\/[^<>|\s]+\|([^<>]*)>|\[([^\[\]|]+)\|https?:\/\/[^\[\]]+\]|<?https?:\/\/[^\s<>"'|，。；、！？（）【】]+>?/gi,
+      (raw, close, name, suffix, prefix) => {
         if (name) return renderTag(raw, close, name)
-        return raw.startsWith('!') ? placeholder('图片') : raw
+        if (inPre || raw.startsWith('`')) return raw
+        if (raw.startsWith('<!--')) return ''
+        if (raw.startsWith('!')) return placeholder('图片')
+        // 保留链接标签的上下文，目标地址及其指向的内容都不作为正文。
+        const label = suffix ?? prefix ?? (raw.startsWith('[') ? raw.slice(1, raw.indexOf(']')).trim() : '')
+        return '〔链接〕' + (/^https?:\/\//i.test(label) ? '' : label)
       },
     )
     return xml ? decodeEntities(converted) : converted
@@ -192,7 +211,7 @@ function renderContent(raw) {
   let content = lines.join('\n').replace(/^\n+/, '').trimEnd()
   if (xml) content = content.replace(/\n{3,}/g, '\n\n')
   if (hasTable) content += '\n\n> 表格仅保留可读文本，合并单元格和布局请查看原文。'
-  return { content, mediaCount }
+  return { content, mediaCount, unexpanded }
 }
 
 export function createDocuments(run) {
@@ -229,19 +248,32 @@ export function createDocuments(run) {
         throw new Error('飞书文档读取失败或返回格式异常')
       }
       const revision = doc.revision_id ?? doc.revision ?? data.revision_id ?? data.revision ?? ''
-      const { content, mediaCount } = renderContent(raw)
+      const { content, mediaCount, unexpanded } = renderContent(raw)
       const name = doc.title || data.title || content.match(/^#[ \t]+([^\n]+)/m)?.[1] || ''
       const truncated =
         content.length > CONTENT_LIMIT ||
-        /^\s*<(?:fragment|excerpt)\b/i.test(raw) ||
+        /^\s*(?:<\?xml[^>]*>\s*)?<(?:fragment|excerpt)\b/i.test(raw) ||
         [doc, data, result].some((item) => item.truncated === true || item.has_more === true)
+      // 避免截断边界留下半个占位提示。
+      let preview = content.slice(0, CONTENT_LIMIT).replace(/[\uD800-\uDBFF]$/, '')
+      if (content.length > CONTENT_LIMIT) {
+        const start = preview.lastIndexOf('【')
+        if (
+          start >= 0 &&
+          !preview.includes('】', start) &&
+          /^【(?:图片|附件|画板|视频|音频|嵌入表格)未展开(?:，需在原文查看)?】/.test(content.slice(start))
+        ) {
+          preview = preview.slice(0, start)
+        }
+      }
       return {
         url: link.url,
         title: typeof name === 'string' ? plainTitle(name) : '',
         revision: String(revision),
-        content: content.slice(0, CONTENT_LIMIT).replace(/[\uD800-\uDBFF]$/, ''),
+        content: preview,
         truncated,
         mediaCount,
+        ...(Object.keys(unexpanded).length ? { unexpanded } : {}),
       }
     },
   }

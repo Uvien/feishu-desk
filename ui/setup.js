@@ -7,39 +7,93 @@
       '星标 ' + s.stars + ' · 栏目 ' + s.views + ' · 模板 ' + s.templates +
       ' · 工作区关联 ' + s.bindings + ' · 派发记录 ' + s.records
 
-    /** 展示可核对的命令，登录和安装都由本人在终端完成。 */
+    /** 诊断文案只用于选择步骤，复制内容始终来自固定命令。 */
     function instructions(key, item) {
-      if (item.ok || key === 'orca') return ''
-      if (item.message.includes('找不到 Node.js'))
-        return '<p class="hint">请先确认 Orca 能找到 Node.js，再重新检查。</p>'
-      if (/无法执行|检查超时/.test(item.message)) return ''
+      const message = typeof item?.message === 'string' ? item.message.trim() : ''
+      const ready = item?.ok === true
+      const report = '<p class="hint">' + esc(message || (ready ? '检查通过。' : '暂无检查结果，请重新检查。')) + '</p>'
+      if (ready || !message || key === 'orca' || /找不到 Node\.js|无法执行|检查超时/.test(message)) return report
+
       const commands = []
-      const missing = item.message.includes(key === 'project' ? '找不到 meegle' : '找不到 lark-cli')
+      const missing = message.includes(key === 'project' ? '找不到 meegle' : '找不到 lark-cli')
+      let tip = missing ? '首次安装需 Node.js 和 npm。' : ''
       if (key === 'project') {
-        if (missing) commands.push('npm install -g @lark-project/meegle@1.0.1')
-        commands.push('meegle auth login')
+        if (missing) commands.push(['安装 Meegle', 'npm install -g @lark-project/meegle@1.0.1'])
+        if (/auth status/.test(message)) {
+          tip = '在终端检查 Meegle CLI，必要时重新登录团队站点。'
+          commands.push(['检查登录状态', 'meegle auth status --format json'])
+        } else if (missing || /未登录|过期|auth login/.test(message)) {
+          tip += missing ? '在终端依次运行，登录时选择团队站点。' : '在终端登录，选择所在团队的项目站点。'
+        } else return report
+        commands.push(['登录飞书项目', 'meegle auth login'])
+      } else {
+        tip += '在终端按需运行。'
+        if (missing) commands.push(['安装飞书 CLI', 'npm install -g @larksuite/cli@1.0.60'])
+        if (message.includes('auth status')) commands.push(['检查登录状态', 'lark-cli auth status --json'])
+        if (missing || message.includes('config init')) {
+          tip += '仅在未配置应用时运行初始化命令。'
+          commands.push(['初始化应用', 'lark-cli config init'])
+        }
+        if (!commands.length && !message.includes('auth login')) return report
+        commands.push(['授权只读访问', 'lark-cli auth login --scope "docx:document:readonly wiki:node:retrieve"'])
       }
-      if (key === 'docs') {
-        if (missing) commands.push('npm install -g @larksuite/cli@1.0.60')
-        if (missing || item.message.includes('config init')) commands.push('lark-cli config init')
-        commands.push('lark-cli auth login --scope "docx:document:readonly wiki:node:retrieve"')
+      return report + '<p class="setup-tip">' + tip + '</p>' +
+        commands.map(([label, cmd]) =>
+          '<div class="setup-command"><span>' + label + '</span><code>' + esc(cmd) + '</code>' +
+          '<button class="smallbtn" aria-label="复制「' + label + '」命令">复制</button>' +
+          '<p class="hint caution" role="status"></p></div>'
+        ).join('')
+    }
+
+    /** 宿主禁止写入剪贴板时，选中这一条命令，保留键盘复制路径。 */
+    async function copyCommand(event) {
+      const button = event.target.closest('.setup-command button')
+      if (!button || button.ariaBusy === 'true') return
+      const row = button.closest('.setup-command')
+      const code = row.querySelector('code')
+      const feedback = row.querySelector('[role="status"]')
+      feedback.textContent = ''
+      button.textContent = '复制'
+      button.ariaBusy = 'true'
+      try {
+        await navigator.clipboard.writeText(code.textContent)
+        button.textContent = '已复制'
+        setTimeout(() => { button.textContent = '复制' }, 1800)
+      } catch {
+        if (!button.isConnected || !code.getClientRects().length || !$('drawer').open) return
+        window.getSelection().selectAllChildren(code)
+        feedback.textContent = '已选中命令，请按 ⌘C 或 Ctrl+C 复制。'
+        feedback.scrollIntoView({block:'nearest'})
+      } finally {
+        button.ariaBusy = 'false'
       }
-      if (!commands.length) return ''
-      const tip = (missing ? '安装前请确认终端可用 Node.js 和 npm。' : '') +
-        (key === 'docs' ? '仅首次配置应用时运行 config init。' : '选择你所在团队的飞书项目站点。')
-      return '<details class="setup-instructions"' + (key === 'project' ? ' open' : '') +
-        '><summary>在终端中连接</summary><p class="hint">按需运行以下命令。' + tip + '</p>' +
-        commands.map(cmd => '<code>' + esc(cmd) + '</code>').join('') + '</details>'
+    }
+
+    /** 只有项目身份影响待办，文档和派发的诊断按需展开。 */
+    function probe(key, name, item) {
+      const ready = item?.ok === true
+      const required = key === 'project'
+      const state = ready ? 'done' : required ? 'blocked' : 'optional'
+      const badge = '<span class="wb-state" data-state="' + state + '">' +
+        (ready ? '已就绪' : required ? '待连接' : '未就绪') + '</span>'
+      const body = instructions(key, item)
+      if (required) return '<section class="wb-probe"><h3>' + name + badge + '</h3>' + body +
+        '<p class="setup-next">' + (ready ? '可以刷新待办了。' : '完成后点「重新检查」。') + '</p></section>'
+      const hint = key === 'docs' ? '预览文档需使用本人账号授权，并拥有原文访问权。' :
+        '派发任务需启用本机 Agent，并准备好本地工作区。'
+      return '<details class="wb-probe"><summary>' + badge + name + ' · 可选</summary>' +
+        '<p class="hint">' + hint + '</p>' + body + '</details>'
     }
 
     async function diagnose() {
       modal('环境检查',
-        '<div id="setup-results" role="status"><p class="hint">正在检查本机工具与登录状态…</p></div>' +
+        '<div id="setup-results" aria-live="polite"><p class="hint" role="status">正在检查本机工具与登录状态…</p></div>' +
         '<div class="setup-actions"><button class="secondary" id="desk-rules">流程分类</button>' +
-        (demo ? '' : '<button class="secondary" id="desk-transfer">迁移本机数据</button>') + '</div>',
-        '<button class="secondary" data-wb="diagnostics" id="setup-retry" disabled>重新检查</button>' +
-        '<button class="primary" id="setup-finish">稍后连接</button>',
-        '本机检查不会启动 Agent 或修改飞书', 'diagnostics')
+        (demo ? '' : '<button class="secondary" id="desk-transfer">迁移本机数据</button>') + '</div>' +
+        '<p class="hint">检查只读取工具和登录状态。查看待办无需配置文档或 Agent。</p>',
+        '<button class="secondary" id="setup-finish">稍后连接</button>' +
+        '<button class="primary" data-wb="diagnostics" id="setup-retry" disabled>检查中…</button>',
+        '查看待办只需连接飞书项目', 'diagnostics')
       if (!demo) $('desk-transfer').onclick = transfer
       $('desk-rules').onclick = loadRules
       const results = $('setup-results')
@@ -50,25 +104,25 @@
       try {
         result = await rpc('diagnostics')
       } catch (err) {
-        results.innerHTML = '<p class="err">' + esc(err.message) + '</p>'
+        results.innerHTML = '<p class="err">' + esc(err?.message || '检查失败，请稍后重试。') + '</p>'
         return
       } finally {
         retry.disabled = false
+        retry.textContent = '重新检查'
       }
       // 检查期间可关闭弹窗或进入设置，迟到的结果只属于原面板。
       if (!results.isConnected) return
-      const labels = { project:'飞书项目', docs:'飞书云文档 · 可选', orca:'Orca 与 Agent · 可选' }
-      const rows = Object.entries(labels).map(([key,name]) => {
-        const item = result[key]
-        return '<div class="wb-probe"><span class="wb-state" data-state="' +
-          (item.ok ? 'done' : 'blocked') + '">' + (item.ok ? '通过' : '待处理') +
-          '</span><div><h3>' + name + '</h3><p class="hint">' + esc(item.message) +
-          '</p>' + instructions(key,item) + '</div></div>'
-      }).join('')
-      results.innerHTML = '<p class="hint">查待办只需飞书项目。' +
-        (result.project.ok ? '可直接刷新待办。' : '在终端完成登录后，点「重新检查」。') + '</p>' + rows +
-        '<p class="hint">读取文档还需要本人有原文权限。切换账号前请处理本机记录。</p>'
+      if (typeof result?.project?.ok !== 'boolean') {
+        results.innerHTML = '<p class="err">未收到飞书项目的检查结果，请重新检查。</p>'
+        return
+      }
+      results.innerHTML = probe('project', '飞书项目', result.project) +
+        probe('docs', '飞书云文档', result.docs) + probe('orca', 'Orca 与 Agent', result.orca)
+      results.onclick = copyCommand
       if (!result.project.ok) return
+      retry.className = 'secondary'
+      finish.className = 'primary'
+      retry.after(finish)
       finish.textContent = '刷新待办'
       finish.onclick = () => {
         $('drawer').close()

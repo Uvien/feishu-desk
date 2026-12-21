@@ -19,7 +19,6 @@
 .wb-location,
 .wb-state,
 .wb-pills,
-.wb-probe,
 .wb-attention {
   display: flex;
   align-items: center;
@@ -303,16 +302,6 @@
 .wb-pills b {
   font: 12px var(--mono);
 }
-.wb-probe {
-  align-items: flex-start;
-  border-bottom: 1px solid var(--line);
-  padding: 11px 0;
-  margin-bottom: 10px;
-}
-.wb-probe h3 {
-  font-size: 14px;
-  margin: 0 0 4px;
-}
 .wb-runs.wide {
   grid-template-columns: 1fr;
 }
@@ -455,23 +444,50 @@
   }
 }
 
-.wb-probe > div { min-width: 0; overflow-wrap: anywhere; }
-@media (max-width: 390px) {
-  .wb-probe { display: block; }
-  .wb-probe .wb-state { float: right; margin-left: 6px; }
+.wb-probe { border-bottom: 1px solid var(--line); }
+section.wb-probe, .wb-probe[open] { padding-bottom: 12px; }
+.wb-probe h3 {
+  justify-content: space-between;
+  margin-bottom: 5px;
 }
-.setup-instructions { margin-block: 8px; }
-.setup-instructions summary { cursor: pointer; color: var(--accent); font-size: 13px; }
-.setup-instructions code {
-  display: block;
-  background: var(--wash);
-  padding: 8px;
-  margin-block: 6px;
-  border-radius: 6px;
+.wb-probe summary {
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 24px;
+  padding: 11px 0;
+}
+.wb-probe summary .wb-state { float: right; }
+.wb-probe summary:hover, .wb-probe summary::marker { color: var(--accent); }
+.setup-tip, .setup-next {
+  font-size: 13px;
+  margin-top: 9px;
+}
+.setup-next { color: var(--accent); font-weight: 550; }
+.setup-command {
+  display: grid;
+  grid-template-columns: 86px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 10px;
+  margin-top: 7px;
+  padding: 7px 8px 7px 12px;
+  background: var(--soft);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  font-size: 12px;
+}
+.setup-command span { color: var(--muted); font-weight: 550; }
+.setup-command code {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font: 12px/1.6 var(--mono);
   user-select: all;
+}
+.setup-command button { min-width: 56px; background: var(--wash); }
+.setup-command p { grid-column: 1/-1; }
+.setup-command p:empty { display: none; }
+@media (max-width: 560px) {
+  .setup-command { grid-template-columns: 1fr auto; padding: 7px 10px; }
+  .setup-command code { grid-column: 1/-1; grid-row: 2; }
 }
 .setup-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 14px 0; }
 #transfer-text, .setup-rule { width: 100%; resize: vertical; }

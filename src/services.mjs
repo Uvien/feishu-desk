@@ -23,53 +23,53 @@ const allowed = [
   ['lark-cli', 'docs', '+fetch', '--as', 'user', '--doc', null, '--doc-format', 'markdown', '--format', 'json'],
 ]
 
-const blockedEnv = new Set([
-  'ORCA_CLI_COMMAND', 'ORCA_ENVIRONMENT', 'ORCA_PAIRING_CODE', 'ORCA_REMOTE_PAIRING',
-  'BASH_ENV', 'ENV', 'NODE_OPTIONS', 'NODE_PATH', 'FEISHU_BOT_APP_SECRET',
+// 只传递桌面会话、用户目录、语言与网络配置，隔离宿主凭据、脚本和动态库注入。
+const inheritedEnv = new Set([
+  'HOME', 'USER', 'LOGNAME', 'TMP', 'TEMP', 'TMPDIR', 'LANG', 'LANGUAGE', 'LC_ALL', 'LC_CTYPE', 'TZ',
+  'SYSTEMROOT', 'WINDIR', 'USERPROFILE', 'USERNAME', 'HOMEDRIVE', 'HOMEPATH', 'APPDATA', 'LOCALAPPDATA',
+  'PROGRAMFILES', 'PROGRAMFILES(X86)', 'PROGRAMDATA', 'PATHEXT', 'PROCESSOR_ARCHITECTURE',
+  'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_RUNTIME_DIR',
+  'DBUS_SESSION_BUS_ADDRESS', 'DISPLAY', 'WAYLAND_DISPLAY',
+  'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'ALL_PROXY', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'NODE_EXTRA_CA_CERTS',
 ])
 
-const directories = new Map()
-
 function remoteOrca() {
-  const { ORCA_ENVIRONMENT, ORCA_PAIRING_CODE, ORCA_REMOTE_PAIRING } = process.env
-  return Boolean(ORCA_PAIRING_CODE || ORCA_REMOTE_PAIRING || (ORCA_ENVIRONMENT && ORCA_ENVIRONMENT !== 'local'))
+  return Object.keys(process.env).some((key) => {
+    const name = key.toUpperCase()
+    if (name === 'ORCA_ENVIRONMENT') return process.env[key] && process.env[key] !== 'local'
+    return (name === 'ORCA_PAIRING_CODE' || name === 'ORCA_REMOTE_PAIRING') && process.env[key]
+  })
 }
 
 /** 只以参数数组调用白名单命令，错误中不透传命令行、响应或凭据。 */
-export async function runCli(program, args) {
+export function runCli(program, args) {
+  return execute(program, args)
+}
+
+async function execute(program, args, dirs) {
   if (!Array.isArray(args)) throw new Error('命令无效')
   const argv = [program, ...args]
   if (
-    !argv.every((s) => typeof s === 'string' && s && !s.includes('\0')) ||
+    !argv.every((s) => typeof s === 'string' && s && !/[\x00-\x1f]/.test(s)) ||
     !allowed.some(
       (rule) =>
         rule.length === argv.length &&
-        rule.every((part, i) => (part === null ? !/^[-@]/.test(argv[i]) : part === argv[i])),
+        rule.every((part, i) => (part === null ? !/^[-@\s]/.test(argv[i]) : part === argv[i])),
     )
   )
     throw new Error('命令无效')
   if (program === 'orca' && remoteOrca()) throw new Error('请先切换到本机 Orca。')
 
-  const dirs = directories.get(program) ?? cliDirectories()
-  let command
-  try {
-    command = resolveCli(program, argv.slice(1), dirs)
-  } catch (error) {
-    directories.delete(program)
-    throw error
-  }
-  directories.set(program, dirs)
+  dirs ??= cliDirectories()
+  const command = resolveCli(program, argv.slice(1), dirs)
   const windows = process.platform === 'win32'
   const env = {
-    ...process.env,
     PATH: dirs.join(windows ? win32.delimiter : posix.delimiter),
     LARKSUITE_CLI_NO_UPDATE_NOTIFIER: '1',
     LARKSUITE_CLI_NO_SKILLS_NOTIFIER: '1',
   }
-  // Windows 子进程按大小写不敏感的键读取变量，复制后的 JS 对象仍区分大小写。
-  for (const key of Object.keys(env)) {
-    const name = windows ? key.toUpperCase() : key
-    if (blockedEnv.has(name) || (name === 'PATH' && key !== name)) delete env[key]
+  for (const key of Object.keys(process.env)) {
+    if (inheritedEnv.has(key.toUpperCase())) env[key] = process.env[key]
   }
   return new Promise((resolve, reject) => {
     execFile(
@@ -84,15 +84,14 @@ export async function runCli(program, args) {
               ? 'permission denied'
               : 'CLI 未能完成请求'
           let code = err.code ?? (err.killed ? 'ETIMEDOUT' : null)
-          if (code === 127 && /env:.*node.*(?:no such file|not found)/i.test(stderr)) code = 'NO_NODE'
-          if (code === 'NO_NODE' || code === 'ENOENT') directories.delete(program)
+          if (code === 127 && /\bnode\b.*(?:no such file|not found|没有那个文件|找不到)/i.test(stderr)) code = 'NO_NODE'
           reject(Object.assign(new Error(category), { code }))
           return
         }
         try {
-          resolve(JSON.parse(out))
+          resolve(JSON.parse(out.replace(/^\uFEFF/, '')))
         } catch {
-          reject(new Error('CLI 输出格式无法识别'))
+          reject(Object.assign(new Error('CLI 输出格式无法识别'), { code: 'INVALID_JSON' }))
         }
       },
     )
@@ -104,10 +103,10 @@ const fail = (message) => ({ ok: false, message })
 
 /** 独立检查本机登录态和 Agent 名单，结果只含固定文案，不访问工作项或文档。 */
 export async function diagnostics(run = runCli) {
-  // 自检共用一次扫描，缺少依赖的工具在下次调用时单独重新发现。
+  // 扫描结果仅在本轮自检共享，换路径或安装后显式重试即可生效。
   if (run === runCli) {
     const dirs = cliDirectories()
-    for (const [program] of [PROJECT_STATUS, DOCS_STATUS, INSTALLED]) directories.set(program, dirs)
+    run = (program, args) => execute(program, args, dirs)
   }
   async function check([program, ...args], inspect) {
     const name = cliName(program)
@@ -125,13 +124,14 @@ export async function diagnostics(run = runCli) {
       )
       if (!failed) return inspect(data)
     } catch (error) {
-      if (error?.code === 'ENOENT') return fail(`找不到 ${name}，请检查安装路径并重启 Orca。`)
-      if (error?.code === 'EACCES') return fail(`无法执行 ${name}，请检查安装和执行权限。`)
-      if (error?.code === 'NO_NODE') return fail('找不到 Node.js，请检查安装路径并重启 Orca。')
+      if (error?.code === 'ENOENT') return fail(`找不到 ${name}，请确认安装路径后重新检查。若更改了 PATH，请重启 Orca。`)
+      if (['EACCES', 'EPERM'].includes(error?.code)) return fail(`无法执行 ${name}，请检查安装和执行权限。`)
+      if (error?.code === 'NO_NODE') return fail('找不到 Node.js，请确认安装路径后重新检查。若更改了 PATH，请重启 Orca。')
+      if (error?.code === 'INVALID_JSON') return fail(`无法执行自检，${name} 未返回有效 JSON，请核对 CLI 版本。`)
       if (error?.code === 'ETIMEDOUT') return fail(`${name} 检查超时，请稍后重试。`)
     }
     if (program === 'orca') return fail(`请打开本机 Orca，并在终端检查 ${name} agent installed --json。`)
-    if (program === 'lark-cli') return fail('请检查 lark-cli auth status --json，首次使用先运行 lark-cli config init。')
+    if (program === 'lark-cli') return fail('请运行 lark-cli auth status --json，仅在未配置应用时运行 lark-cli config init。')
     return fail('请在终端运行 meegle auth status --format json 检查项目登录。')
   }
 
