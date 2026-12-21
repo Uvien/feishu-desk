@@ -6,7 +6,9 @@
 
 Feishu Desk is an independent Orca community plugin for Meegle tasks, Feishu documents and local coding agents. The interface is in Simplified Chinese.
 
-![今日工作台，使用合成数据](assets/overview.png)
+![今日工作台，使用虚构项目演示任务筛选](assets/overview.png)
+
+截图和离线预览均使用虚构的示例项目，生成时无需连接飞书。
 
 ## 安装
 
@@ -118,5 +120,7 @@ npm run check:orca
 ```
 
 最后一步需要已安装的 Orca CLI。可打开 `dist/preview.html` 离线体验。Git 标签只包含安装所需文件，源码、测试和发布工作流在主分支维护。
+
+更新演示内容时，在 `scripts/demo.js` 中填写虚构的通用示例，运行 `npm run screenshots` 从离线预览重新生成市场图片和安装包。发布前逐张核对 `assets/` 里的图片，避免使用实际工作区的截图。
 
 [MIT License](LICENSE) · [版本记录](CHANGELOG.md)
