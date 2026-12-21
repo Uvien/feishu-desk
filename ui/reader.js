@@ -423,7 +423,7 @@
     scroll.scrollTop = 0
   }
 
-  function render({ doc, label, index, checked, modal, icon, esc = escape }) {
+  function render({ doc, label, index, checked, modal, icon, esc = escape, selected, reset, onSelection }) {
     const title = caption(doc?.title) || caption(label) || '文档预览'
     const revision = caption(doc?.revision)
     const info = [revision ? '版本 ' + revision : '版本未知']
@@ -435,7 +435,8 @@
     const summary = counts.length ? counts.join('、') + '未展开' : ''
     if (!summary && Number.isSafeInteger(doc?.mediaCount) && doc.mediaCount > 0)
       info.push(doc.mediaCount + ' 处素材未展开')
-    if (checked) info.push('已选用正文')
+    if (checked) info.push(selected ? window.DeskSections.summary(doc, selected) : '已选用正文')
+    if (reset) info.push('已刷新，请重新选取章节')
     const body = `<div class="reader-tools">
       <label class="reader-outline">${icon('file', 16)}目录${chevron}
         <select aria-label="文档目录"><option value="" disabled selected>目录</option><option value="top">回到顶部</option></select>
@@ -451,6 +452,8 @@
       <div class="reader-progress"></div>
     </div>
     <div class="reader-paper">
+      ${reset ? '<p class="hint caution" role="status">旧选段已取消，请核对新版后重新选择。</p>' : ''}
+      <div id="readerSections"></div>
       ${comparison(doc?.diff, revision, esc)}
       <div class="copy">${markup(doc?.content, title, doc?.truncated, summary)}</div>
     </div>`
@@ -464,6 +467,17 @@
     const drawer = window.document?.querySelector('#drawer[data-kind="reader"]')
     const scroll = drawer?.querySelector('.scroll')
     if (!scroll) return
+    if (doc.sections?.length > 1) {
+      const apply = drawer.querySelector('[data-do="include"]')
+      window.DeskSections.mount(scroll.querySelector('#readerSections'), {
+        doc, selected,
+        onChange(ids) {
+          onSelection(ids)
+          apply.disabled = ids?.length === 0
+          apply.textContent = ids ? '选用 ' + ids.length + ' 节' : '选用全文'
+        },
+      })
+    }
     drawer.addEventListener('keydown', shortcut)
     bindOutline(scroll)
     bindSearch(scroll)

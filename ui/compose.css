@@ -107,6 +107,16 @@
   color: var(--red);
   padding-inline: 4px;
 }
+#drawer[data-kind='choose'] .compose {
+  gap: 12px;
+}
+#ws-summary {
+  padding: 9px 12px;
+  border-radius: var(--radius);
+  background: var(--wash);
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
 .compose-modes,
 .compose-vars {
   display: grid;
@@ -343,6 +353,12 @@
   }
 }
 @container compose (max-width: 350px) {
+  #drawer[data-kind='choose'] .compose-heading {
+    flex-wrap: wrap;
+  }
+  #drawer[data-kind='choose'] .compose-filter {
+    flex: 1 1 145px;
+  }
   .compose-modes {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -368,4 +384,21 @@
   .compose-expiry.err {
     flex-basis: 100%;
   }
+}
+
+[data-section-group] {
+  margin-top: 12px;
+  overflow-wrap: anywhere;
+}
+[data-section-group] > strong {
+  display: block;
+  margin-bottom: 5px;
+  font-size: 12px;
+}
+.compose-excerpt {
+  display: block;
+  font-size: 12px;
+  margin-top: 3px;
+  overflow-wrap: anywhere;
+  color: var(--accent);
 }

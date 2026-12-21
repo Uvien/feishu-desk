@@ -1,18 +1,61 @@
+import { openNamedTab } from './launcher.mjs'
 import { createTransfer } from './transfer.mjs'
 import { createViews } from './views.mjs'
 import { createActivity } from './activity.mjs'
+import { createRecovery } from './recovery.mjs'
 import { randomUUID } from 'node:crypto'
 import { createServices, runCli, diagnostics } from './services.mjs'
 import { extractDocuments, diffText } from './documents.mjs'
+import { createBindings, bindingLabel } from './bindings.mjs'
+import { workspaceOptions } from './workspaces.mjs'
+import { splitSections } from './sections.mjs'
 import { createDispatch } from './dispatch.mjs'
 
 const EXPIRED = '页面资料已过期，请重新打开工作项。'
-const keyFor = (item) => item.projectKey + ':' + item.id
+
+/** 整篇只传文档下标。节选只接受本次阅读的快照和章节序号，正文由 Worker 截取。 */
+function selectedDocuments(indices, cache) {
+  if (!Array.isArray(indices) || indices.length > 20) throw new Error('每次可带入 0 到 20 篇文档。')
+  const selected = new Map()
+  for (const ref of indices) {
+    const full = Number.isInteger(ref)
+    const index = full ? ref : ref?.index
+    const doc = cache.get(index)
+    if (!doc) throw new Error('请先读取所选文档。')
+    if (selected.has(index)) {
+      if (full && selected.get(index) === doc) continue
+      throw new Error('同一文档不能重复选择范围。')
+    }
+    if (full) {
+      selected.set(index, doc)
+      continue
+    }
+    if (ref.snapshot !== doc.snapshot) throw new Error('文档已刷新，请重新选择章节。')
+    const ids = ref.sections
+    if (!Array.isArray(ids) || !ids.length || ids.length > doc.sections.length ||
+        Array.from(ids).some((id, i) => !Number.isInteger(id) || !doc.sections[id] || (i > 0 && id <= ids[i - 1])))
+      throw new Error('文档章节选择无效，请重新选择。')
+    if (ids.length === doc.sections.length) {
+      selected.set(index, doc)
+      continue
+    }
+    const content = ids.map(id => {
+      const { start, end } = doc.sections[id]
+      return doc.content.slice(start, end)
+    }).join('\n\n')
+    selected.set(index, { ...doc, content, excerpt: { 序号: ids.map(id => id + 1), 总数: doc.sections.length } })
+  }
+  return [...selected.values()]
+}
 
 /** 一次预览固定工作项和已读取的正文，前端只提交引用，不能拼接任意地址交给 CLI。 */
 export function handlers(orca, services = createServices(), dispatch = createDispatch(orca, runCli)) {
   const activity = createActivity(orca)
+  const bindings = createBindings(orca)
+  const recovery = createRecovery(orca)
+  const launching = new Set()
   const views = createViews(orca)
+  let openingTab
   const sessions = new Map()
   const opening = new Map()
   let savingStars = Promise.resolve()
@@ -21,9 +64,9 @@ export function handlers(orca, services = createServices(), dispatch = createDis
     if (!s || s.token !== token || Date.now() > s.expires) throw new Error(EXPIRED)
     return s
   }
-  async function stored(key, remove = false) {
+  async function stored(key) {
     try {
-      return remove ? await orca.storage.delete(key) : await orca.storage.get(key)
+      return await orca.storage.get(key)
     } catch {
       throw new Error('无法访问插件本地记录，请检查存储权限。')
     }
@@ -35,10 +78,34 @@ export function handlers(orca, services = createServices(), dispatch = createDis
       throw new Error('本地记录保存失败，请检查插件存储权限。')
     }
   }
+  /** 手动关联和派发共用工作区校验，只有派发才依赖 Agent 名单。 */
+  async function options(token, panel, withAgents) {
+    const s = current(panel, token)
+    const choices = { version: randomUUID(), byId: new Map(), withAgents }
+    s.choices = choices
+    s.preview = null
+    await bindings.check(s)
+    const { workspaces, ...rest } = await (withAgents ? dispatch.targets() : workspaceOptions(orca))
+    if (current(panel, token).choices !== choices) throw new Error(EXPIRED)
+    for (const w of workspaces) choices.byId.set(w.id, w.fingerprint)
+    const saved = s.saved
+    return {
+      ...rest,
+      targetVersion: choices.version,
+      verifyBinding: !!saved && (!saved.fingerprint || saved.fingerprint !== choices.byId.get(saved.workspaceId)),
+      workspaces: workspaces.map(({ fingerprint, ...fields }) => fields),
+    }
+  }
+
   return {
     views,
     transfer: createTransfer(orca.storage),
     diagnostics: () => diagnostics(),
+    openTab() {
+      // 侧栏和多个面板共用一次打开操作，避免并发点击创建重复页面。
+      openingTab ??= openNamedTab(runCli).finally(() => { openingTab = null })
+      return openingTab
+    },
     async rules(input = {}) {
       const save = Object.keys(input).length > 0
       const data = save ? input : await stored('rules') || { developing: [], bugs: [] }
@@ -55,6 +122,15 @@ export function handlers(orca, services = createServices(), dispatch = createDis
       return rules
     },
     activity: () => activity.list(),
+    async recovery() {
+      return (await recovery.list()).map((row) => ({ ...row, launching: launching.has(row.uid) }))
+    },
+    openRecovery: ({ uid }) => recovery.open(uid),
+    async resolveRecovery({ uid, confirmed }) {
+      if (confirmed !== true) throw new Error('请先确认已核对目标工作区。')
+      if (launching.has(uid)) throw new Error('正在启动，请稍后再核对。')
+      return recovery.resolve(uid)
+    },
     openActivity: ({ uid }) => activity.open(uid),
     clearActivity: ({ confirmed }) => {
       if (confirmed !== true) throw new Error('请确认清空本机派发记录。')
@@ -93,15 +169,15 @@ export function handlers(orca, services = createServices(), dispatch = createDis
       try {
         const item = await services.project.detail(url ? await services.project.resolve(url) : ref)
         const links = extractDocuments(item.description)
-        const saved = await stored('binding:' + keyFor(item))
+        const saved = await bindings.read(item)
         if (opening.get(panel) !== token) throw new Error(EXPIRED)
         if (!sessions.has(panel) && sessions.size >= 12) sessions.delete(sessions.keys().next().value)
-        const session = { token, item, links, cache: new Map(), expires: Date.now() + 30 * 60_000 }
+        const session = { token, item, links, saved, cache: new Map(), expires: Date.now() + 30 * 60_000 }
         sessions.set(panel, session)
         setTimeout(() => {
           if (sessions.get(panel)?.token === token) sessions.delete(panel)
         }, 30 * 60_000).unref()
-        return { token, item, links, saved: saved ?? null }
+        return { token, item, links, saved: bindingLabel(saved) }
       } finally {
         if (opening.get(panel) === token) opening.delete(panel)
       }
@@ -112,28 +188,34 @@ export function handlers(orca, services = createServices(), dispatch = createDis
       const previous = s.cache.get(index)
       const doc = await services.documents.fetch(s.links[index].url)
       if (current(panel, token) !== s || previous !== s.cache.get(index)) throw new Error(EXPIRED)
-      s.ticket = null
-      s.cache.set(index, doc)
+      s.preview = null
+      const snapshot = { ...doc, snapshot: randomUUID(), sections: splitSections(doc.content) }
+      s.cache.set(index, snapshot)
       const diff = previous
         ? { ...diffText(previous.content, doc.content), previous: previous.revision }
         : null
-      return { ...doc, diff }
+      return { ...snapshot, diff }
     },
-    async targets() {
-      return dispatch.targets()
-    },
-    async bind({ token, workspaceId }, panel) {
+    targets: ({ token }, panel) => options(token, panel, true),
+    workspaceChoices: ({ token }, panel) => options(token, panel, false),
+    workspaceItems: () => bindings.items(),
+    async bind({ token, workspaceId, targetVersion }, panel) {
       const s = current(panel, token)
-      const key = 'binding:' + keyFor(s.item)
-      if (!workspaceId) {
-        await stored(key, true)
-        return null
-      }
-      const w = (await dispatch.targets()).workspaces.find((row) => row.id === workspaceId)
-      if (!w) throw new Error('请先选择可用的本机工作区。')
-      const saved = { workspaceId: w.id, name: w.name }
-      await store(key, saved)
-      return saved
+      return bindings.save(s, workspaceId, targetVersion, () => current(panel, token))
+    },
+    async openWorkspace({ token }, panel) {
+      const s = current(panel, token)
+      return bindings.open(s, () => current(panel, token))
+    },
+    async openSession({ token, uid }, panel) {
+      const s = current(panel, token)
+      const rows = await activity.list()
+      await bindings.check(s)
+      current(panel, token)
+      const row = rows.find((r) => r.uid === uid && r.id === s.item.id && r.projectKey === s.item.projectKey)
+      if (!row || !row.available || row.state === 'unknown' || (s.saved && row.workspaceId !== s.saved.workspaceId))
+        throw new Error('原会话不可用，请刷新后到「最近开发」核对。')
+      return activity.open(uid, s.saved)
     },
     async template({ value }) {
       if (value !== undefined) {
@@ -142,36 +224,58 @@ export function handlers(orca, services = createServices(), dispatch = createDis
       }
       return (await stored('custom')) || ''
     },
-    async prepare({ token, indices, workspaceId, agent, instruction }, panel) {
+    async prepare({ token, indices, workspaceId, targetVersion, agent, instruction }, panel) {
       const s = current(panel, token)
-      if (!Array.isArray(indices) || indices.length > 20) throw new Error('每次可带入 0 到 20 篇文档。')
-      const docs = [...new Set(indices)].map((i) => {
-        if (!s.cache.has(i)) throw new Error('请先读取所选文档。')
-        return s.cache.get(i)
-      })
-      const result = await dispatch.prepare({ item: s.item, docs, workspaceId, agent, instruction }, panel)
-      // 后续确认只接收一次性票据。工作区和 Agent 均取已核验的预览目标。
-      const currentSession = current(panel, token)
-      currentSession.ticket = result.ticket
-      currentSession.destination = { workspaceId, agent }
-      return result
+      const docs = selectedDocuments(indices, s.cache)
+      if (s.choices && s.choices.version !== targetVersion) return { workspaceChanged: true }
+      const fingerprint = s.choices?.byId.get(workspaceId)
+      if (!s.choices?.withAgents || !fingerprint) throw new Error('请重新选择本机工作区。')
+      // 等待 CLI 时若正文、候选工作区或预览已变，迟到的票据不得重新生效。
+      const pending = {}
+      s.preview = pending
+      const result = await dispatch.prepare(
+        { item: s.item, docs, workspaceId, agent, instruction, fingerprint },
+        panel,
+      )
+      if (current(panel, token).preview !== pending) throw new Error('资料已变化，请重新预览。')
+      if (result.workspaceChanged) return result
+      const { workspace, ...preview } = result
+      s.preview = { ticket: result.ticket, workspace, agent }
+      const { id, name, project, branch } = workspace
+      return { ...preview, workspace: { id, name, project, branch } }
     },
     async launch({ ticket }, panel) {
       const s = sessions.get(panel)
-      if (!s || !ticket || s.ticket !== ticket || opening.has(panel) || s.expires <= Date.now())
+      if (!s || !ticket || s.preview?.ticket !== ticket || opening.has(panel) || s.expires <= Date.now())
         throw new Error('面板或资料已变化，请重新预览。')
-      const destination = s.destination
-      const receipt = await dispatch.launch(ticket, panel)
-      // 终端已启动。附属记录失败不能触发用户重复派发。
+      const { workspace, agent } = s.preview
+      const target = { item: s.item, workspace, agent }
+      let uid, receipt
       try {
-        await activity.record({ item: s.item, ...destination, terminalId: receipt.terminalId })
-      } catch {
-        return {
+        receipt = await dispatch.launch(ticket, panel, async () => {
+          uid = await recovery.begin(target)
+          launching.add(uid)
+        })
+        await activity.record({ ...target, terminalId: receipt.terminalId })
+        await recovery.finish(uid)
+        return receipt
+      } catch (error) {
+        // 收到终端回执后，历史或清理失败都必须保留待核对记录，不能引导重发。
+        if (receipt) return {
           ...receipt,
-          warning: '终端已启动，但最近开发记录保存失败。请直接在工作区核对，不要重复启动。',
+          warning: '终端已启动，但记录保存失败。请到「最近开发」核对，不要重复启动。',
         }
+        if (uid && !error.outcomeUnknown) {
+          try {
+            await recovery.finish(uid)
+          } catch {
+            throw new Error('未启动 Agent，待核对记录清理失败。请到「最近开发」核对。')
+          }
+        }
+        throw error
+      } finally {
+        launching.delete(uid)
       }
-      return receipt
     },
   }
 }
@@ -183,6 +287,8 @@ export default function activate(orca) {
         const data = await fn(input ?? {}, ctx.panel.id)
         if (Buffer.byteLength(JSON.stringify(data)) > 920000)
           throw new Error('返回数据过长，请在飞书中查看原文。')
+        // 初次读取设置时一并告知界面类型，面板和编辑器可共享同一份页面。
+        if (name === 'rules') return { ok: true, data, surface: ctx.panel.surface }
         return { ok: true, data }
       } catch (e) {
         const error = /^[\u3400-\u9fff]/u.test(e.message)

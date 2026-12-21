@@ -1,4 +1,5 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
+import { localWorkspaces } from './workspaces.mjs'
 
 const KEY = 'activity:v1'
 const LIMIT = 50
@@ -41,26 +42,14 @@ function bounded(rows) {
   return rows
 }
 
-/** 用派发时的工作区属性复核同名、换分支和路径复用，路径本身不落盘。 */
-async function localWorkspaces(orca) {
-  const result = new Map()
+async function availableWorkspaces(orca) {
   try {
     const { workspaces } = await orca.host.call('workspace.list')
-    for (const [id, rows] of Map.groupBy(workspaces, (row) => row?.id)) {
-      if (rows.length !== 1 || !validId(id)) continue
-      const { hostId, path, kind, projectId, project, name, branch } = rows[0]
-      if (hostId !== 'local' && hostId !== null) continue
-      if (typeof path !== 'string' || !path.trim() || /^[\\/]{2}wsl(?:\.localhost|\$)(?:[\\/]|$)/i.test(path))
-        continue
-      const identity = JSON.stringify([id, kind, path, hostId, projectId, project, name, branch])
-      const fingerprint = createHash('sha256').update(identity).digest('hex')
-      result.set(id, { name, branch, fingerprint })
-    }
+    return localWorkspaces(workspaces)
   } catch {
     // 读取失败时保留历史，禁止用当前聚焦的工作区代替原目标。
     return new Map()
   }
-  return result
 }
 
 /** 只核验本次列表中的终端，不根据工作区汇总状态或 Agent 名称推断。 */
@@ -107,7 +96,7 @@ export function createActivity(orca) {
   }
 
   /** 仅供 worker 在派发成功、拿到实际终端标识后调用。 */
-  async function record({ item, workspaceId, agent, terminalId }) {
+  async function record({ item, workspace, agent, terminalId }) {
     const entry = metadata({
       uid: randomUUID(),
       id: Number.isSafeInteger(item?.id) ? String(item.id) : item?.id,
@@ -116,19 +105,19 @@ export function createActivity(orca) {
       title: item?.title,
       type: item?.type,
       stage: label(item?.status) || item?.node,
-      workspaceId,
+      // 终端启动后工作区可能已切分支，历史依据确认时的快照。
+      workspaceId: workspace?.id,
+      workspaceName: workspace?.name,
+      branch: workspace?.branch,
+      fingerprint: workspace?.fingerprint,
       terminalId,
       agent,
       at: Date.now(),
     })
     if (!entry) throw new Error('派发信息不完整，无法保存最近开发记录。')
     return enqueue(async () => {
-      const [history, workspaces] = await Promise.all([read(), localWorkspaces(orca)])
-      const workspace = workspaces.get(workspaceId)
-      entry.workspaceName = label(workspace?.name)
-      entry.branch = label(workspace?.branch)
-      entry.fingerprint = workspace?.fingerprint ?? ''
-      const others = history.filter((row) => row.workspaceId !== workspaceId || row.terminalId !== terminalId)
+      const history = await read()
+      const others = history.filter((row) => row.workspaceId !== entry.workspaceId || row.terminalId !== terminalId)
       try {
         await orca.storage.set(KEY, bounded([entry, ...others]))
       } catch {
@@ -141,7 +130,7 @@ export function createActivity(orca) {
     await pending
     const history = await read()
     if (!history.length) return []
-    const workspaces = await localWorkspaces(orca)
+    const workspaces = await availableWorkspaces(orca)
     const rows = history.map(({ fingerprint, ...entry }) => ({
       ...entry,
       state: 'unknown',
@@ -160,12 +149,15 @@ export function createActivity(orca) {
     return rows
   }
 
-  async function open(uid) {
+  async function open(uid, binding) {
     await pending
     const entry = (await read()).find((row) => row.uid === uid)
     if (!entry) throw new Error('未找到这条最近开发记录，请刷新列表。')
     const { workspaceId, terminalId, fingerprint } = entry
-    if ((await localWorkspaces(orca)).get(workspaceId)?.fingerprint !== fingerprint)
+    // 详情入口同时要求会话和已保存的工作区相符，不能用同名新分支代替原目标。
+    if (binding && (!binding.fingerprint || binding.workspaceId !== workspaceId || binding.fingerprint !== fingerprint))
+      throw new Error('关联工作区与会话不一致，请重新核对工作区。')
+    if ((await availableWorkspaces(orca)).get(workspaceId)?.fingerprint !== fingerprint)
       throw new Error('原本机工作区已变化或不可用，请检查工作区和分支。')
     try {
       const { opened } = await orca.host.call('workspace.open', { workspaceId })
@@ -183,6 +175,9 @@ export function createActivity(orca) {
         if (context?.workspaceId !== workspaceId || !context.terminals.some((row) => row.id === terminalId))
           return { focused: false }
       }
+      // 核对终端归属期间可能切换分支，复核失败时只保留已打开的工作区。
+      if ((await availableWorkspaces(orca)).get(workspaceId)?.fingerprint !== fingerprint)
+        return { focused: false }
       const { focused } = await orca.host.call('terminal.focus', { terminalId })
       return { focused: focused === true }
     } catch {

@@ -7,12 +7,14 @@
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="reader.css">
   <link rel="stylesheet" href="compose.css">
+  <link rel="stylesheet" href="sections.css">
   <link rel="stylesheet" href="views.css">
   <link rel="stylesheet" href="weekly.css">
   <link rel="stylesheet" href="workbench.css">
   <link rel="stylesheet" href="rail.css">
   <link rel="stylesheet" href="today.css">
   <link rel="stylesheet" href="finder.css">
+  <link rel="stylesheet" href="lookup.css">
 </head>
 <body>
 <aside id="rail" aria-label="个人工作台">
@@ -29,12 +31,14 @@
     <div id="desk-tabs" role="navigation" aria-label="需求台导航"></div>
     <div id="customViews"></div>
   </div>
-  <div class="rail-foot"><button id="railToggle" aria-controls="rail"></button><small>v0.7.0</small></div>
+  <button id="openDeskTab" data-do="openTab" title="打开主标签" aria-label="打开主标签" hidden></button>
+  <div class="rail-foot"><button id="railToggle" aria-controls="rail"></button><small>v0.9.1</small></div>
 </aside>
 <button id="railMask" aria-label="收起导航" hidden></button>
 <div id="deskBody">
 <header class="appbar">
   <button id="finderButton" title="全局查找" aria-label="全局查找"></button>
+  <button type="button" class="symbol" id="workspaceLookup" title="当前工作区关联需求" aria-label="当前工作区关联需求" aria-haspopup="dialog"></button>
   <span id="badge"></span><div class="grow"></div>
   <span id="syncTime" role="status"></span>
   <button class="symbol" id="sync" title="刷新待办" aria-label="刷新待办"></button>
@@ -99,6 +103,7 @@
 </div>
 <dialog id="drawer" aria-labelledby="modalLabel"></dialog>
 <div id="toast" role="status" hidden></div>
+<script src="sections.js"></script>
 <script src="reader.js"></script>
 <script src="compose.js"></script>
 <script src="planner.js"></script>
@@ -106,6 +111,7 @@
 <script src="weekly.js"></script>
 <script src="today.js"></script>
 <script src="finder.js"></script>
+<script src="lookup.js"></script>
 <script src="setup.js"></script>
 <script src="workbench.js"></script>
 <script src="rail.js"></script>

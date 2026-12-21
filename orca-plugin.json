@@ -5,8 +5,8 @@
   "author": {
     "name": "Uvien"
   },
-  "version": "0.7.0",
-  "description": "飞书项目与云文档研发工作台，支持自定义栏目、按工作区派发、Agent 会话和每周总结。",
+  "version": "0.9.1",
+  "description": "在飞书需求与本机工作区间双向查找，按章节选取云文档、派发 Agent 任务并整理每周总结。",
   "execution": "trusted-worker",
   "pluginApi": 1,
   "engines": {
@@ -54,14 +54,6 @@
         "priority": "default",
         "frame": "isolated",
         "entry": "ui/index.html",
-        "icon": "ui/icon.png"
-      }
-    ],
-    "newFiles": [
-      {
-        "id": "open-desk",
-        "title": "飞书需求台",
-        "extension": ".feishu-desk",
         "icon": "ui/icon.png"
       }
     ]

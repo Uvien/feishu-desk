@@ -9,6 +9,12 @@ const invalid = '文件格式或数据范围异常，请使用本人导出的需
 const expired = '请重新选择文件并预览。'
 const isBinding = (key) => key.startsWith('binding:') && reference.test(key.slice(8))
 
+/** 只有类型正确的空类别可导入，损坏值和工作区关联仍占用原键。 */
+function isEmptyCategory(key, value) {
+  if (key === 'custom') return value === ''
+  return fields.has(key) && Array.isArray(value) && value.length === 0
+}
+
 /** 从白名单重新构造数据，避免未知字段、正文和授权信息随本地记录迁移。 */
 function validate(data) {
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error(invalid)
@@ -32,8 +38,7 @@ function validate(data) {
           !value.workspaceId.trim() || value.workspaceId.length > 2048 || value.name.length > 512) throw new Error(invalid)
       clean[key] = { workspaceId: value.workspaceId, name: value.name }
     } else throw new Error(invalid)
-    // 空类别写入后会挡住下一次导入，旧文件中的空值也要过滤。
-    if (fields.has(key) && !clean[key].length) delete clean[key]
+    if (isEmptyCategory(key, clean[key])) delete clean[key]
   }
   if (Object.keys(clean).length > 504 || Buffer.byteLength(JSON.stringify(clean)) > 350000) {
     throw new Error('本机记录太多，超过迁移上限。')
@@ -86,20 +91,29 @@ export function createTransfer(storage) {
       const ticket = randomUUID()
       if (previews.size >= 12) previews.delete(previews.keys().next().value)
       previews.set(panel, { ticket })
-      let keys
+      const empty = new Set()
+      let skipped = 0
       try {
-        keys = await read()
-      } finally {
-        if (!keys && previews.get(panel)?.ticket === ticket) previews.delete(panel)
+        const keys = await read()
+        for (const key of Object.keys(data)) {
+          if (!keys.has(key)) continue
+          if (fields.has(key) && isEmptyCategory(key, await read(key))) {
+            empty.add(key)
+          } else {
+            delete data[key]
+            skipped++
+          }
+        }
+      } catch (error) {
+        if (previews.get(panel)?.ticket === ticket) previews.delete(panel)
+        throw error
       }
       if (previews.get(panel)?.ticket !== ticket) throw new Error(expired)
-      const conflicts = Object.keys(data).filter((key) => keys.has(key))
-      for (const key of conflicts) delete data[key]
-      previews.set(panel, { ticket, data, expires: Date.now() + 120000 })
+      previews.set(panel, { ticket, data, empty, expires: Date.now() + 120000 })
       setTimeout(() => {
         if (previews.get(panel)?.ticket === ticket) previews.delete(panel)
       }, 120000).unref()
-      return { summary: summary(data), skipped: conflicts.length, count: Object.keys(data).length, token: ticket }
+      return { summary: summary(data), skipped, count: Object.keys(data).length, token: ticket }
     }
     const pending = previews.get(panel)
     if (op !== 'apply' || !pending?.data || pending.ticket !== token || pending.expires <= Date.now()) {
@@ -108,12 +122,23 @@ export function createTransfer(storage) {
     previews.delete(panel)
     busy = true
     try {
-      // 先排除确认前已知的冲突，再逐项核对写入期间的变化。
+      // 只放行预览时已确认且仍为空的键，新增键一律要求重新预览。
       const keys = await read()
-      if (Object.keys(pending.data).some((key) => keys.has(key))) throw new Error('记录已变化，请重新预览。')
+      for (const key of Object.keys(pending.data)) {
+        if (!keys.has(key)) continue
+        if (!pending.empty.has(key) || !isEmptyCategory(key, await read(key))) {
+          throw new Error('记录已变化，请重新预览。')
+        }
+      }
       try {
         for (const [key, value] of Object.entries(pending.data)) {
-          if (await storage.get(key) != null) throw new Error()
+          const current = await storage.get(key)
+          if (keys.has(key)) {
+            if (!isEmptyCategory(key, current)) throw new Error()
+          } else {
+            // 宿主可能用 null 表示缺失，复查键名以保留中途写入的 null。
+            if (current != null || (current === null && (await read()).has(key))) throw new Error()
+          }
           await storage.set(key, value)
         }
       } catch {

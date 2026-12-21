@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process'
 import { cliDirectories, cliName, resolveCli } from './platform.mjs'
 import { homedir } from 'node:os'
 import { posix, win32 } from 'node:path'
+import { launcherCommand } from './launcher.mjs'
 import { createMeegle } from './meegle.mjs'
 import { createDocuments } from './documents.mjs'
 
@@ -49,15 +50,12 @@ export function runCli(program, args) {
 async function execute(program, args, dirs) {
   if (!Array.isArray(args)) throw new Error('命令无效')
   const argv = [program, ...args]
-  if (
-    !argv.every((s) => typeof s === 'string' && s && !/[\x00-\x1f]/.test(s)) ||
-    !allowed.some(
-      (rule) =>
-        rule.length === argv.length &&
-        rule.every((part, i) => (part === null ? !/^[-@\s]/.test(argv[i]) : part === argv[i])),
-    )
+  if (!argv.every((s) => typeof s === 'string' && s && !/[\x00-\x1f]/.test(s))) throw new Error('命令无效')
+  const permitted = allowed.some(
+    (rule) => rule.length === argv.length &&
+      rule.every((part, i) => (part === null ? !/^[-@\s]/.test(argv[i]) : part === argv[i])),
   )
-    throw new Error('命令无效')
+  if (!permitted && !(program === 'orca' && launcherCommand(args))) throw new Error('命令无效')
   if (program === 'orca' && remoteOrca()) throw new Error('请先切换到本机 Orca。')
 
   dirs ??= cliDirectories()

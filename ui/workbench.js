@@ -54,6 +54,10 @@
     demo,
   }) {
     const $ = (id) => document.getElementById(id)
+    // 待核对记录没有可靠的启动回执，单独维护，避免进入会话、待办状态和周报。
+    let recoveries = [],
+      recoveryError = false,
+      recoveryVersion = 0
     let records = [],
       last = new Map(),
       page = 'overview',
@@ -84,18 +88,23 @@
       demo,
     })
 
-    function nav(){
-      const wait=records.filter(needs).length
-      const html=menus.map(([id,label,glyph])=>{
-        const count=id==='agents'?wait:id==='inbox'?meta().total:0
-        const title=esc(label+(count?' · '+count:''))
-        return button('page:'+id,icon(glyph,18)+`<span>${label}</span>`+(count?`<b>${count}</b>`:''),'',`aria-pressed="${page===id}" aria-label="${title}" title="${title}"`)
-      }).join('')
-      if(tabs.dataset.active!==page||tabs.dataset.n!==[wait,meta().total].join()){
-       tabs.innerHTML=html
-       tabs.dataset.active=page
-       tabs.dataset.n=[wait,meta().total].join()
+    function nav() {
+      const counts = {
+        inbox: meta().total,
+        history: recoveryError ? '!' : recoveries.length,
+        agents: records.filter(needs).length,
       }
+      const signature = Object.values(counts).join()
+      if (tabs.dataset.active === page && tabs.dataset.n === signature) return
+      tabs.innerHTML = menus.map(([id, label, glyph]) => {
+        const count = counts[id]
+        const detail = id === 'history' ? (recoveryError ? '待核对记录读取失败' : count + ' 条待核对') : count
+        const title = esc(label + (count ? ' · ' + detail : ''))
+        return button('page:' + id, icon(glyph, 18) + `<span>${label}</span>` + (count ? `<b>${count}</b>` : ''),
+          '', `aria-pressed="${page === id}" aria-label="${title}" title="${title}"`)
+      }).join('')
+      tabs.dataset.active = page
+      tabs.dataset.n = signature
     }
     function today(){
       const {total,loading:sync,error}=meta()
@@ -142,6 +151,39 @@
         ? button('open:' + r.uid, icon('open', 14) + '回到工作区', 'primary')
         : '<small>工作区已变化或不可用</small>'
     }
+    /** 列表和确认框展示同一次启动的工作项、时间与原工作区。 */
+    function recoveryDetails(r) {
+      return `<div class="grow">
+        <div class="hint">#${esc(r.id)} · ${esc(r.projectKey)} · ${esc(r.agent)} · ${clock(r.at)}</div>
+        <strong>${esc(r.title || '未命名工作项')}</strong>
+        <div class="wb-location">${icon('route', 15)}<span>${esc(r.workspaceName || r.workspaceId)}${r.branch ? ' / ' + esc(r.branch) : ''}</span></div>
+      </div>`
+    }
+
+    function recoverySection() {
+      if (recoveryError)
+        return '<p id="wb-recovery" class="wb-attention" role="alert">无法读取待核对记录，请刷新重试。核对前请勿重复启动。</p>'
+      if (!recoveries.length) return ''
+      const items = recoveries.map((r) => {
+        const status = r.launching
+          ? `<span class="wb-state" data-state="launching">${icon('sync', 13)}启动中</span>`
+          : `<span class="wb-state" data-state="unknown">${icon('help', 13)}结果未知</span>`
+        const workspace = r.available
+          ? button('openRecovery', icon('open', 14) + '打开原工作区', 'primary')
+          : '<small>原工作区已变化或不可用</small>'
+        return `<article class="wb-recovery-item" data-recovery-uid="${esc(r.uid)}">
+          ${status}${recoveryDetails(r)}
+          ${r.launching ? '<small>正在等待启动回执</small>' : `<div class="line">${workspace}
+            ${button('resolveRecovery', '已核对', 'secondary', 'aria-haspopup="dialog"')}</div>`}
+        </article>`
+      }).join('')
+      return `<section id="wb-recovery" aria-labelledby="wb-recovery-title">
+        <div class="line wb-subhead"><h3 id="wb-recovery-title">待核对 · ${recoveries.length}</h3>
+        <small>请先核对启动结果，避免重复派发。</small></div>
+        <div class="wb-panel">${items}</div>
+      </section>`
+    }
+
     function history() {
       const agent = page === 'agents'
       const list = agent ? records.filter((r) => testState(r, scope)) : records
@@ -165,8 +207,10 @@
         : ''
       host.innerHTML = `<div class="wb-page"><div class="wb-heading">
    <div class="grow"><h2>${agent ? 'Agent 会话' : '最近开发'}</h2><small>${agent ? '按工作区和终端匹配。本轮结束仅表示 Agent 停止执行。' : '仅显示经本机需求台派发的记录，按最近活动排序。'}</small></div>
-   ${agent ? button('refresh', icon('sync', 15) + '刷新', 'secondary') : records.length ? button('clear', '清空记录', 'secondary') : ''}</div>
-   ${pick}${problem ? '<p class="wb-attention">' + esc(problem) + '</p>' : ''}
+   ${button('refresh', icon('sync', 15) + '刷新', 'secondary')}</div>
+   ${agent ? pick : recoverySection() + `<div class="line wb-subhead"><h3 class="grow">已启动</h3>
+     ${records.length ? button('clear', '清空记录', 'secondary') : ''}</div>`}
+   ${problem ? '<p class="wb-attention">' + esc(problem) + '</p>' : ''}
    <section class="wb-runs ${agent ? '' : 'wide'}">${
      list
        .map(
@@ -179,7 +223,7 @@
    </article>`,
        )
        .join('') ||
-     `<div class="blank">${icon('agent', 30)}<strong>${loading ? '正在读取记录…' : records.length ? '此状态暂无会话' : '暂无派发记录'}</strong>${records.length ? '切换其他状态查看。' : '选择待办并确认派发后，可在这里跟进。'}<div>${button('page:inbox', '查看待办', 'secondary')}</div></div>`
+     `<div class="blank">${icon('agent', 30)}<strong>${loading ? '正在读取记录…' : records.length ? '此状态暂无会话' : '暂无已启动记录'}</strong>${records.length ? '切换其他状态查看。' : ''}<div>${button('page:inbox', '查看待办', 'secondary')}</div></div>`
    }</section></div>`
     }
     function render() {
@@ -203,6 +247,24 @@
     function syncRows() {
       for (const row of rows()) row.agentState = latest(row)?.state || 'none'
     }
+    /** 手动刷新和存储通知可能交错，只接受最近一次读取的结果。 */
+    async function refreshRecovery() {
+      const seq = ++recoveryVersion
+      try {
+        const result = await rpc('recovery')
+        if (seq !== recoveryVersion) return
+        if (!Array.isArray(result)) throw new Error()
+        recoveries = result.sort((a, b) => b.at - a.at)
+        recoveryError = false
+      } catch {
+        if (seq !== recoveryVersion) return
+        recoveries = []
+        recoveryError = true
+      }
+      nav()
+      if (page === 'history') history()
+    }
+
     async function refresh() {
       const seq = ++version
       try {
@@ -222,7 +284,7 @@
       loading = false
       syncRows()
       render()
-      return true
+      onPage('update', page)
     }
     function info(r) {
       modal(
@@ -238,6 +300,41 @@
     }
     const { diagnose } = window.DeskSetup.setup({modal, rpc, notice, esc, demo, refresh:reloadTasks, loadRules})
     const dialogOpen = () => $('drawer').open
+
+    /** 二次确认时重新按 uid 核对当前记录，启动中或已移除的记录不能标记。 */
+    async function handleRecovery(cmd, b) {
+      const uid = b.closest('[data-recovery-uid]').dataset.recoveryUid
+      const item = recoveries.find((r) => r.uid === uid)
+      if (!item || item.launching) return notice('记录状态已变化，请刷新后再核对。')
+      if (cmd === 'openRecovery') {
+        if (!item.available) return notice('原工作区不可用，请手动核对。')
+        const result = await rpc('openRecovery', { uid })
+        if (result?.opened !== true) return notice('原工作区未打开，请刷新后重试。')
+        notice('已打开原工作区，请核对是否已启动。')
+        return
+      }
+      if (cmd === 'resolveRecovery') {
+        modal(
+          '确认已核对启动结果？',
+          recoveryDetails(item) +
+            '<p>标记后将移除这条待核对记录，允许向原工作区再次派发此工作项。此次操作不会重发任务或写入已启动历史。</p>',
+          '<button class="secondary" data-do="close">取消</button>' +
+            button('confirmRecovery', '确认已核对', 'primary', `data-recovery-uid="${esc(uid)}"`),
+          '',
+          'recovery',
+        )
+        return
+      }
+      if (cmd !== 'confirmRecovery' || !b.closest('#drawer[open][data-kind="recovery"]')) return
+      const result = await rpc('resolveRecovery', { uid, confirmed: true })
+      if (result?.resolved !== true) return notice('未能标记已核对，请刷新后重试。')
+      if (b.isConnected && dialogOpen()) {
+        $('drawer').close()
+        notice('已从待核对列表移除这条记录。')
+      }
+      await refreshRecovery()
+    }
+
     document.addEventListener('click', async (event) => {
       const b = event.target.closest('[data-wb]')
       if (!b || b.disabled) return
@@ -271,11 +368,13 @@
         }
         if (cmd === 'new') createView()
         if (cmd === 'diagnostics') await diagnose()
-        if (cmd === 'refresh') await sync()
+        if (cmd === 'refresh') await (page === 'history' ? sync() : refresh())
+        if (cmd === 'openRecovery' || cmd === 'resolveRecovery' || cmd === 'confirmRecovery')
+          await handleRecovery(cmd, b)
         if (cmd === 'clear')
           modal(
-            '清空最近开发记录？',
-            '只清除本机派发记录。飞书工作项、代码和正在运行的会话均保留。',
+            '清空已启动记录？',
+            '只清除本机已启动记录。待核对记录、飞书工作项、代码和正在运行的会话均保留。',
             '<button class="secondary" data-do="close">取消</button>' +
               button('confirmClear', '清空本机记录', 'primary'),
             '',
@@ -284,7 +383,7 @@
         if (cmd === 'confirmClear') {
           await rpc('clearActivity', { confirmed: true })
           $('drawer').close()
-          await sync()
+          await refresh()
         }
         if (cmd === 'open' && r) {
           const result = await rpc('openActivity', { uid: id })
@@ -303,12 +402,12 @@
         b.disabled = false
       }
     })
-    async function sync() {
-      if (await refresh()) onPage('update', page)
+    function sync() {
+      return Promise.all([refresh(), refreshRecovery()])
     }
     function queueSync() {
       clearTimeout(timer)
-      timer = setTimeout(sync, 280)
+      timer = setTimeout(refresh, 280)
     }
     if (!demo) {
       window.orca?.on?.('agent.status.changed', (event) => {
@@ -316,6 +415,7 @@
       })
       window.orca?.storage?.onDidChange?.(({ key }) => {
         if (key === 'activity:v1') queueSync()
+        if (key === 'recovery:v1') void refreshRecovery()
       })
     }
     render()
