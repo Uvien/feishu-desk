@@ -13,7 +13,12 @@ const archive = 'feishu-desk.zip'
 /** 从插件入口生成离线预览，演示数据只注入预览页面。 */
 async function preview(files) {
   let html = await readFile(join(plugin, 'ui/index.html'), 'utf8')
-  const demo = await readFile(join(root, 'scripts/demo.js'), 'utf8')
+  let demo = await readFile(join(root, 'scripts/demo.js'), 'utf8')
+  // 离线预览与安装包使用同一个无依赖分段函数。
+  if (files.includes('src/sections.mjs')) {
+    const { splitSections } = await import('../src/sections.mjs')
+    demo = splitSections.toString() + '\n' + demo
+  }
   for (const file of files.filter((p) => /^ui\/.*\.(css|js)$/.test(p))) {
     const name = file.slice(3)
     const style = file.endsWith('.css')

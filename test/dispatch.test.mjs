@@ -61,13 +61,19 @@ test('只返回本机可选目标和安全展示字段，兼容项目组文件�
     { id: 'remote', hostId: 'ssh:mock' },
     { id: 'other', hostId: 'runtime:mock' },
     { id: 'unknown' },
+    { id: 'no-path', hostId: 'local' },
     { id: 'wsl', hostId: 'local', path: '\\\\WSL$\\sample' },
     { id: 'wsl2', hostId: null, path: '//wsl.localhost/sample' },
     { id: 'duplicate', hostId: 'local' },
     { id: 'duplicate', hostId: 'ssh:mock' },
   )
   state.installed.push({ id: 'second' }, { id: 'second' }, { id: '' })
-  assert.deepEqual(await targets(), {
+  const choices = await targets()
+  for (const row of choices.workspaces) {
+    assert.match(row.fingerprint, /^[a-f0-9]{64}$/)
+    delete row.fingerprint
+  }
+  assert.deepEqual(choices, {
     workspaces: [
       { id: 'w1', name: '示例区', branch: 'main', project: '示例', hostId: 'local' },
       { id: 'w2', name: '文件夹', branch: null, project: null, hostId: null },
@@ -260,4 +266,31 @@ test('发现异常时拒绝派发，不向面板返回 CLI 或主机错误原文
     createDispatch({ host: { call: fail } }, async () => ({ agents: [] })).targets(),
     /^Error: 无法读取 Orca 工作区，请检查工作区读取权限后重试。$/,
   )
+})
+
+test('确认时 Agent 名单返回较慢，等待期间切分支仍会被拦截', async () => {
+  const { host, input, state } = fixture()
+  const gate = Promise.withResolvers()
+  let checking = false
+  const dispatch = createDispatch({ host }, async () => {
+    if (checking) await gate.promise
+    return { agents: state.installed }
+  })
+  const { ticket } = await dispatch.prepare(input, 'panel')
+  checking = true
+  const pending = dispatch.launch(ticket, 'panel')
+  state.rows[0].branch = 'other'
+  gate.resolve()
+  await assert.rejects(pending, /工作区已变化/)
+  assert.equal(state.launches.length, 0)
+})
+
+test('配置和预览之间同名换路径或目标消失时，不产生票据', async () => {
+  const { prepare, targets, input, state } = fixture()
+  const { fingerprint } = (await targets()).workspaces[0]
+  state.rows[0].path = '/other'
+  assert.deepEqual(await prepare({ ...input, fingerprint }, 'panel'), { workspaceChanged: true })
+  state.rows.length = 0
+  assert.deepEqual(await prepare({ ...input, fingerprint }, 'panel'), { workspaceChanged: true })
+  assert.equal(state.launches.length, 0)
 })

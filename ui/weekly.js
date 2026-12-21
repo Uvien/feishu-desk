@@ -18,16 +18,14 @@
   const key = (item) => JSON.stringify([item.projectKey, String(item.id)])
 
   /** 用本地日历推算半开区间，夏令时切换日不一定有 24 小时。 */
-  function weekOf(now, previous) {
-    const d = new Date(now)
-    const monday = d.getDate() - ((d.getDay() + 6) % 7) - (previous ? 7 : 0)
-    const day = (offset) => new Date(d.getFullYear(), d.getMonth(), monday + offset)
-    const start = day(0)
+  function weekOf(now, from) {
+    const start = new Date(from + 'T00:00:00')
+    const day = (offset) => new Date(start.getFullYear(), start.getMonth(), start.getDate() + offset)
     const end = day(7).getTime()
     return {
-      from: date(start),
+      from,
       to: date(day(6)),
-      previous,
+      previous: end <= now,
       contains: (stamp) =>
         Number.isSafeInteger(stamp) && stamp >= start.getTime() && stamp < end && stamp <= now,
     }
@@ -188,6 +186,7 @@
           <button type="button" data-weekly="current">本周</button>
           <button type="button" data-weekly="previous">上周</button>
         </div>
+        <select data-weekly="older" aria-label="更早的草稿（按周一日期）" hidden></select>
       </header>
       <div class="dw-layout">
         <section class="dw-sources">
@@ -310,12 +309,28 @@
       return next
     }
 
-    function refresh(previous) {
+    function refresh(target = panel.monday) {
       const now = Date.now()
-      const current = weekOf(now, false)
-      const last = weekOf(now, true)
-      for (const id of drafts.keys()) if (id !== current.from && id !== last.from) drafts.delete(id)
-      week = (typeof previous === 'boolean' ? previous : panel.monday === last.from) ? last : current
+      const d = new Date(now)
+      const monday = d.getDate() - ((d.getDay() + 6) % 7)
+      const current = date(new Date(d.getFullYear(), d.getMonth(), monday))
+      const last = date(new Date(d.getFullYear(), d.getMonth(), monday - 7))
+
+      // 跨周只清理空白页，旧稿按原周一日期继续编辑。
+      const older = []
+      for (const [id, entry] of drafts) {
+        if (id === current || id === last) continue
+        if (entry.text || entry.notes || entry.backup || entry.picks.size) older.push(id)
+        else drafts.delete(id)
+      }
+      const from = target === 'previous' ? last : drafts.has(target) ? target : current
+      const picker = el('older')
+      picker.hidden = !older.length
+      picker.innerHTML =
+        '<option value="" disabled>更早的草稿</option>' +
+        older.sort().reverse().map((id) => `<option value="${id}">${id} 起</option>`).join('')
+      picker.value = older.includes(from) ? from : ''
+      week = weekOf(now, from)
       panel.monday = week.from
       if (!drafts.has(week.from)) drafts.set(week.from, { picks: new Map(), notes: '', text: '', base: '' })
       const switching = draft !== drafts.get(week.from)
@@ -337,8 +352,8 @@
         el('extras').open = Boolean(draft.expanded)
       }
       el('range').textContent = week.from + ' 至 ' + week.to
-      el('current').setAttribute('aria-pressed', String(!week.previous))
-      el('previous').setAttribute('aria-pressed', String(week.previous))
+      el('current').setAttribute('aria-pressed', String(week.from === current))
+      el('previous').setAttribute('aria-pressed', String(week.from === last))
 
       const history = records() ?? []
       const loaded = rows() ?? []
@@ -373,8 +388,9 @@
       editor.scrollIntoView({ block: 'nearest' })
     }
 
-    el('current').onclick = () => refresh(false)
-    el('previous').onclick = () => refresh(true)
+    el('current').onclick = () => refresh('current')
+    el('previous').onclick = () => refresh('previous')
+    el('older').onchange = () => refresh(el('older').value)
     for (const name of ['activity', 'todos']) {
       el(name).onchange = ({ target }) => {
         const row = sources[name][target.dataset.weeklyPick]

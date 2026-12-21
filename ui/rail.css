@@ -144,3 +144,17 @@ button.collection-open:hover{background:none;color:var(--accent)}
  .trail{gap:0}
  .trail button{min-width:23px;padding:4px}
 }
+
+#openDeskTab {
+  margin: 6px 9px 10px;
+  gap: 7px;
+  font-size: 13px;
+  color: var(--accent);
+  border: 1px solid var(--line);
+  white-space: nowrap;
+}
+body.rail-compact:not(.rail-peek) #openDeskTab {
+  padding: 9px 0;
+  margin-inline: 5px;
+}
+body.rail-compact:not(.rail-peek) #openDeskTab span { display: none; }

@@ -109,10 +109,11 @@
     } catch {
       throw new Error(
         name === 'launch'
-          ? '启动结果未知，请先查看目标工作区，避免重复派发。'
+            ? '启动结果未知，请先到「最近开发」核对目标工作区，避免重复派发。'
           : '无法连接插件服务，请检查 Orca 插件状态或重新打开面板。',
       )
     }
+    if (name === 'rules' && reply?.surface) $('openDeskTab').hidden = reply.surface === 'editor'
     if (!reply?.ok) throw new Error(reply?.error || '请求未完成。')
     return reply.data
   }
@@ -149,9 +150,9 @@
     modal(
       '快捷键与帮助',
       `<div class="keys">${rows.map(([k, v]) => `<div><kbd>${k}</kbd>${v}</div>`).join('')}</div>
- <p class="hint">快捷键在需求台有焦点时生效。窄侧栏可用左上角返回，宽屏可同时查看待办和需求。</p><p class="hint">从 Orca 新标签页菜单打开「飞书需求台」可使用宽屏视图。星标仅保存在本机。</p><p class="hint">Bug 与星标可以叠加时间筛选。今日到期看截止日期，本周任务包含周一到周日间有排期的待办，选中日期可进一步查看。点击已选条件取消，点击全部清除快捷筛选。</p>`,
+ <p class="hint">快捷键在需求台有焦点时生效。窄侧栏可用左上角返回，宽屏可同时查看待办和需求。</p><p class="hint">在右侧栏点击「打开主标签」可使用宽屏视图。首次打开时 Orca 可能显示单独的启动文件夹。星标仅保存在本机。</p><p class="hint">Bug 与星标可以叠加时间筛选。今日到期看截止日期，本周任务包含周一到周日间有排期的待办，选中日期可进一步查看。点击已选条件取消，点击全部清除快捷筛选。</p>`,
       '',
-      '飞书需求台   /   0.7.0   ·   Uvien',
+      '飞书需求台   /   0.9.1   ·   Uvien',
       'help',
     )
   }
@@ -447,12 +448,13 @@
         ),
         '全部节点',
       )
-      // 刷新待办不清空当前勾选的资料，详情和正文分别由用户主动刷新。
-      if (selected)
-        selected =
-          rows.find((i) => key(i) === key(selected) && i.node === selected.node) ||
-          rows.find((i) => key(i) === key(selected)) ||
-          null
+      // 同一工作项的不同节点可能分散在多页。尚未加载完时保留原选择，避免认错节点。
+      const reference = selected ?? data?.item
+      if (reference) {
+        const sameItem = (i) => key(i) === key(reference)
+        selected = rows.find((i) => sameItem(i) && i.node === reference.node) ??
+          (more ? reference : rows.find(sameItem) ?? null)
+      }
       renderList()
       if (
         workbench.active() === 'inbox' &&
@@ -497,6 +499,17 @@
     document.body.classList.remove('reading')
   }
   const backButton = `<button class="smallbtn" id="back" data-do="back">${icon('back', 15)}待办</button>`
+  /** 回到当前详情时复用文档勾选和对比基线，选择其他节点仍按行打开。 */
+  function showRow(ref) {
+    if (!ref) return
+    if (data && (ref === selected || ref === data.item)) {
+      document.body.classList.add('reading')
+      requestAnimationFrame(measureDescription)
+      return
+    }
+    return openRow(ref)
+  }
+
   async function openRow(ref, explicit = true, url = '') {
     if (explicit && document.activeElement === $('query')) $('query').blur()
     const seq = ++clock
@@ -574,16 +587,69 @@
  <button class="smallbtn" data-do="expand" hidden aria-expanded="false" id="expand">展开全文 ${icon('down', 14)}</button></div>
  <div class="block docs-block"><div class="line group-title"><h3>关联文档 <small>${docs.length}</small></h3><div class="grow"></div><button class="smallbtn" id="selection" data-do="select-all"></button></div>
  <div id="docrows"></div></div>
- <div class="block workspace-block"><h3>开发工作区</h3><div class="workspace-line">
- <span class="workspace-glyph">${icon('route', 19)}</span>
- <div class="grow"><strong id="wslabel"></strong><div class="hint">${data.saved ? '派发时默认使用，可临时更换' : '关联后，下次可直接使用'}</div></div>
- <button class="secondary" data-do="choose">${data.saved ? '更改' : '选择工作区'}</button></div></div>
+ <div class="block workspace-block" id="workspace"></div>
  </div>`
-    $('wslabel').textContent = data.saved?.name || '尚未关联'
+    renderWorkspace()
     updateArrows()
     renderDocs()
     requestAnimationFrame(measureDescription)
   }
+
+  /** 关联变更只更新工作区，保留已展开的描述和文档阅读状态。 */
+  function renderWorkspace() {
+    const saved = data.saved
+    const info = saved
+      ? [saved.project !== saved.name && saved.project, saved.branch ? '分支 ' + saved.branch : '未记录分支']
+          .filter(Boolean)
+          .join(' · ')
+      : '关联后可直接打开本机工作区。'
+    $('workspace').innerHTML = `<div class="line group-title">
+      <h3 class="grow">开发工作区</h3>
+      ${saved ? '<button class="smallbtn" data-do="choose">更改关联</button>' : ''}
+    </div>
+    <div class="workspace-panel">
+      <div class="workspace-line">
+        <span class="workspace-glyph">${icon('workspace', 18)}</span>
+        <div class="grow"><strong id="wslabel">${esc(saved ? saved.name || saved.workspaceId : '尚未关联')}</strong>
+          <div class="hint">${esc(info)}</div></div>
+        ${saved
+          ? `<button class="secondary" data-do="openWorkspace">${icon('open', 14)}打开工作区</button>`
+          : '<button class="secondary" data-do="choose">选择工作区</button>'}
+      </div>
+      <div id="wsSession" class="workspace-line" hidden></div>
+      <p class="hint caution" id="wsMessage" role="status"></p>
+    </div>`
+    renderSession()
+  }
+
+  /** 最近开发已按最近活动排序，跳过未核验的终端和其他关联工作区。 */
+  function latestSession() {
+    return workbench.records().find(
+      (r) =>
+        key(r) === key(data.item) &&
+        (!data.saved || r.workspaceId === data.saved.workspaceId) &&
+        r.available === true && r.uid && r.state && r.state !== 'unknown',
+    )
+  }
+
+  function renderSession() {
+    const host = $('wsSession')
+    if (!host) return
+    const row = latestSession()
+    host.hidden = !row
+    if (!row) return host.replaceChildren()
+    const where = [row.workspaceName || row.workspaceId, row.branch].filter(Boolean).join(' / ')
+    // 只更新状态时保留按钮焦点和请求中的禁用状态。
+    if (host.querySelector('button')?.dataset.uid !== row.uid) {
+      host.innerHTML = `<span class="workspace-glyph">${icon('agent', 18)}</span>
+        <div class="grow"></div>
+        <button class="secondary" data-do="returnSession" data-uid="${esc(row.uid)}">${icon('back', 14)}返回会话</button>`
+    }
+    host.querySelector('.grow').innerHTML = `
+      <div class="workspace-session-title"><strong>最近会话 · ${esc(row.agent)}</strong>${workbench.badge(row)}</div>
+      <div class="hint">${esc(where)}</div>`
+  }
+
   function measureDescription() {
     const el = $('desc')
     if (el && !el.classList.contains('expanded')) $('expand').hidden = el.scrollHeight - el.clientHeight < 3
@@ -594,7 +660,7 @@
     const bytes = new TextEncoder().encode(
       docs
         .filter((d) => d.checked)
-        .map((d) => d.doc?.content)
+        .map((d) => window.DeskSections.text(d.doc, d.selected ?? null))
         .join('') + data.item.description,
     ).length
     const tooLarge = bytes > 32 * 1024
@@ -612,6 +678,7 @@
             else if (d.error) info.push(d.error)
             else if (d.doc) {
               if (d.doc.revision) info.push('版本 ' + d.doc.revision)
+              if (d.selected) info.push(window.DeskSections.summary(d.doc, d.selected))
               if (d.doc.mediaCount) info.push(d.doc.mediaCount + ' 处素材未展开')
               if (d.doc.truncated) info.push('已截断')
               if (d.doc.diff?.added.length || d.doc.diff?.removed.length) info.push('正文有更新')
@@ -626,7 +693,7 @@
           .join('') +
         '</div>'
     $('bottom').innerHTML = `<div class="line footin">
- <div class="grow line manifest" aria-live="polite">${icon('layers', 19)}<div><strong>工作项${included ? ' + ' + included + ' 篇文档' : '描述'}</strong><div class="hint ${tooLarge ? 'err' : ''}">${waiting ? '正在读取正文…' : tooLarge ? '超过 32 KiB，请减少资料' : included ? '已带入勾选的正文' : '勾选文档可带入正文'}</div></div></div>
+ <div class="grow line manifest" aria-live="polite">${icon('layers', 19)}<div><strong>工作项${included ? ' + ' + included + ' 篇文档' : '描述'}</strong><div class="hint ${tooLarge ? 'err' : ''}">${waiting ? '正在读取正文…' : tooLarge ? '超过 32 KiB，可在派发时按章节选取' : included ? '已带入勾选的正文' : '勾选文档可带入正文'}</div></div></div>
  <button class="primary" data-do="configure" ${waiting ? 'disabled' : ''}>${icon('send', 17)} 交给 Agent</button>
  </div>`
   }
@@ -638,17 +705,28 @@
     d.error = ''
     renderDocs()
     try {
+      const reset = force && !!d.selected
       if (!d.doc || force) d.doc = await rpc('document', { token: data.token, index })
       if (d !== docs[index]) return
+      // 序号只对应当次快照，刷新后不能将旧选段替换为新全文。
+      if (reset) {
+        d.checked = false
+        d.selected = null
+      }
       if (!show) d.checked = true
       else if (activeRequest === action && currentlyReading()) {
-        reader.render({ doc: d.doc, label: d.link.title, index, checked: !!d.checked, modal, icon, esc })
+        d.draftSections = undefined
+        reader.render({
+          doc: d.doc, label: d.link.title, index, checked: !!d.checked, modal, icon, esc,
+          selected: d.selected ?? null, reset, onSelection: ids => { d.draftSections = ids },
+        })
       }
     } catch (e) {
       if (d !== docs[index]) return
       d.error = e.message
       d.checked = false
       d.doc = null
+      d.selected = null
       if (currentlyReading() && activeRequest === action) {
         if (force && drawer.open) {
           drawer.close()
@@ -679,7 +757,7 @@
     await Promise.all([fetchNext(), fetchNext()])
   }
   function context() {
-    return { modal, esc, icon, option, templates, mode, draft, custom, targets, chosen, data, docs, demo }
+    return { modal, esc, icon, option, templates, mode, draft, custom, targets, chosen, data, docs, demo, renderDocs }
   }
   function goBack() {
     activeRequest++
@@ -699,6 +777,11 @@
       index = Number(b.dataset.index),
       session = data
     switch (action) {
+      case 'openTab': {
+        const result = await rpc('openTab')
+        if (!result?.opened) return notice('打开失败，仍可在侧栏使用需求台。')
+        return notice('已打开「飞书需求台」主标签。')
+      }
       case 'close':
         drawer.close()
         return
@@ -746,13 +829,7 @@
       case 'star':
         return toggleStar(b.dataset.index === 'detail' ? data?.item : rows[index])
       case 'row':
-        // 在侧栏返回后继续浏览同一工作项，保留已勾选的资料与比较基线。
-        if (selected === rows[index] && data) {
-          document.body.classList.add('reading')
-          requestAnimationFrame(measureDescription)
-          return
-        }
-        return openRow(rows[index])
+        return showRow(rows[index])
       case 'back':
         return goBack()
       case 'clear':
@@ -810,18 +887,59 @@
       case 'compare':
         return readDoc(index, true, action === 'compare')
       case 'include': {
-        docs[index].checked = !docs[index].checked
+        const d = docs[index]
+        if (d.draftSections === undefined) d.checked = !d.checked
+        else {
+          if (d.draftSections?.length === 0) return notice('请至少选一节。')
+          d.selected = d.draftSections
+          d.checked = true
+        }
         drawer.close()
         renderDocs()
         return
       }
-      case 'choose':
+      case 'openWorkspace': {
+        if (!data.saved) return
+        const saved = data.saved
+        try {
+          const result = await rpc('openWorkspace', { token: data.token })
+          if (result?.opened !== true) throw new Error('工作区未打开。')
+          if (data !== session || saved !== data.saved) return
+          $('wsMessage').textContent = ''
+          $('workspace').querySelector('[data-do="choose"]').textContent = '更改关联'
+          notice(demo ? '离线预览，不会切换真实工作区。' : '已打开关联工作区。')
+        } catch (err) {
+          if (data !== session || saved !== data.saved) return
+          $('wsMessage').textContent = err.message
+          $('workspace').querySelector('[data-do="choose"]').textContent = '重新关联'
+          notice(err.message)
+        }
+        return
+      }
+      case 'returnSession': {
+        const record = latestSession()
+        if (!record || record.uid !== b.dataset.uid) return notice('会话已变化，请重新核对。')
+        const result = await rpc('openSession', { token: data.token, uid: record.uid })
+        if (data !== session) return
+        if (typeof result?.focused !== 'boolean') return notice('无法确认会话是否已聚焦，请在工作区内核对。')
+        if (!result.focused)
+          return notice(demo ? '离线预览，无法聚焦原终端。' : '已打开工作区，无法聚焦原终端，请在工作区内核对。')
+        notice(demo ? '离线预览，不会切换真实会话。' : '已定位原终端。')
+        return
+      }
+      case 'choose': {
+        const request = ++activeRequest
+        const choices = await rpc('workspaceChoices', { token: data.token })
+        if (request !== activeRequest || data !== session || drawer.open || !b.isConnected) return
+        targets = choices
+        return compose.choose(context())
+      }
       case 'configure': {
         const token = ++activeRequest
-        const reply = await Promise.all([rpc('targets'), rpc('template')])
+        const reply = await Promise.all([rpc('targets', { token: data.token }), rpc('template')])
         if (token !== activeRequest || data !== session || drawer.open || !b.isConnected) return
         ;[targets, custom] = reply
-        if (action === 'choose') return compose.choose(context())
+        chosen = {}
         mode = 'analysis'
         draft = templates[mode][1]
         return compose.config(context())
@@ -830,12 +948,12 @@
       case 'unbind': {
         const workspaceId = action === 'unbind' ? '' : $('ws').value
         if (!workspaceId && action === 'bind') return notice('请选择工作区。')
-        const saved = await rpc('bind', { token: data.token, workspaceId })
+        const saved = await rpc('bind', { token: data.token, workspaceId, targetVersion: targets.targetVersion })
         if (data !== session) return
         data.saved = saved
         chosen = {}
         if (b.isConnected) drawer.close()
-        detail()
+        renderWorkspace()
         notice(workspaceId ? '已关联工作区' : '已解除关联')
         return
       }
@@ -851,19 +969,33 @@
         draft = $('instruction').value.trim()
         mode = $('instruction').dataset.mode
         if (!draft) return notice('请填写指令或选择其他模板。')
-        const indices = docs.flatMap((d, i) => (d.checked ? [i] : []))
+        const indices = docs.flatMap((d, index) => {
+          if (!d.checked) return []
+          return d.selected ? [{ index, snapshot: d.doc.snapshot, sections: d.selected }] : [index]
+        })
         // 确认页必须与提交预览时的指令一致，等待期间可按 Esc 取消。
         const body = drawer.querySelector('.scroll')
         body.inert = true
         let r
         try {
-          r = await rpc('prepare', { ...chosen, token: data.token, indices, instruction: draft })
+          r = await rpc('prepare', {
+            ...chosen, token: data.token, targetVersion: targets.targetVersion, indices, instruction: draft,
+          })
+          if (r.workspaceChanged && b.isConnected && drawer.open && data === session) {
+            const refreshed = await rpc('targets', { token: data.token })
+            if (!b.isConnected || !drawer.open || data !== session) return
+            targets = refreshed
+            chosen = { workspaceId: '', agent }
+            compose.config(context())
+            return notice('工作区或分支已变化，已刷新列表。请重新选择工作区并预览。')
+          }
         } finally {
           body.inert = false
         }
         if (!b.isConnected || !drawer.open || data !== session) return
+        if (!r.ticket || r.workspace?.id !== workspaceId) return notice('无法核对派发工作区，请重新预览。')
         ticket = r.ticket
-        compose.review({ ...context(), prompt: r.prompt, expires: r.expires })
+        compose.review({ ...context(), workspace: r.workspace, prompt: r.prompt, expires: r.expires })
         return
       }
       case 'send': {
@@ -873,7 +1005,6 @@
         ticket = null
         try {
           const receipt = await rpc('launch', { ticket: once })
-          void workbench.sync()
           drawer.close()
           notice(
             receipt?.warning ||
@@ -882,6 +1013,7 @@
         } finally {
           issuing = false
           b.hidden = true
+          void workbench.sync()
         }
       }
     }
@@ -952,6 +1084,11 @@
     } catch (e) {
       notice(e.message)
     }
+  }
+  const openTab = $('openDeskTab')
+  if (!demo && window.orca?.plugin) {
+    openTab.innerHTML = icon('open', 16) + '<span>打开主标签</span>'
+    openTab.hidden = false
   }
   $('keyboard').onclick = help
   $('tools').onclick = () => {
@@ -1135,13 +1272,7 @@
       }
     },
     createView: () => views.create(),
-    open: (ref) => {
-      if (!ref) return
-      if (selected === ref && data) {
-        document.body.classList.add('reading')
-        requestAnimationFrame(measureDescription)
-      } else void openRow(ref)
-    },
+    open: showRow,
     filter: (k) => {
       reset()
       if (k === 'doing') doing = true
@@ -1153,6 +1284,7 @@
     onPage: (next) => {
       if (next === 'update') {
         renderList()
+        renderSession()
         return
       }
       activeRequest++
@@ -1166,11 +1298,26 @@
       }
     },
   })
-  window.DeskRail.mount({modal,esc,icon,workbench,views,items:()=>rows,openItem:ref=>{
-    workbench.navigate('inbox')
-    if(ref===selected&&data){document.body.classList.add('reading');requestAnimationFrame(measureDescription)}
-    else void openRow(ref)
-  },openLink:url=>{workbench.navigate('inbox');void openRow(null,true,url)}})
+  window.DeskRail.mount({
+    modal, esc, icon, workbench, views, items: () => rows,
+    openItem(ref) {
+      workbench.navigate('inbox')
+      return showRow(ref)
+    },
+    openLink(url) {
+      workbench.navigate('inbox')
+      void openRow(null, true, url)
+    },
+  })
+  window.DeskLookup.mount({
+    rpc, modal, icon, esc, notice, rows: () => rows,
+    open(ref) {
+      workbench.navigate('inbox')
+      // 反查只返回项目和单号，优先沿用当前节点，列表外的工作项也允许打开。
+      if (data && key(data.item) === key(ref)) return showRow(data.item)
+      return showRow(rows.find((item) => key(item) === key(ref)) || ref)
+    },
+  })
   empty()
   void views.init()
   void workbench.sync()

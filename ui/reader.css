@@ -527,3 +527,7 @@
     padding-block: 12px;
   }
 }
+
+#readerSections:not(:empty) {
+  margin-bottom: 14px;
+}

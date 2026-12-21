@@ -991,7 +991,7 @@ h2 {
   color: var(--muted);
 }
 .docset,
-.workspace-line {
+.workspace-panel {
   border: 1px solid var(--line);
   border-radius: 11px;
   overflow: hidden;
@@ -1067,10 +1067,29 @@ h2 {
   margin-top: 9px;
   font-size: 13px;
 }
+.workspace-block {
+  container: workspace / inline-size;
+}
 .workspace-line {
-  margin-top: 10px;
   padding: 13px 15px;
   gap: 12px;
+}
+.workspace-line + .workspace-line {
+  border-top: 1px solid var(--line);
+}
+.workspace-session-title {
+  display: flex;
+  align-items: center;
+  gap: 4px 8px;
+  flex-wrap: wrap;
+}
+.workspace-line .hint {
+  margin-top: 3px;
+}
+#wsMessage:not(:empty) {
+  padding: 10px 14px;
+  border-top: 1px solid var(--line);
+  background: color-mix(in srgb, var(--warn) 6%, var(--bg));
 }
 .workspace-line strong {
   font-size: 14px;
@@ -1078,6 +1097,7 @@ h2 {
   overflow-wrap: anywhere;
 }
 .workspace-glyph {
+  flex: none;
   border-radius: 9px;
   background: var(--soft);
   width: 34px;
@@ -1087,7 +1107,21 @@ h2 {
   color: var(--muted);
 }
 .workspace-line button {
+  flex: none;
+  min-width: 110px;
   font-size: 12px;
+}
+@container workspace (max-width: 400px) {
+  .workspace-line {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .workspace-line .workspace-glyph {
+    display: none;
+  }
+  .workspace-line button {
+    min-height: 34px;
+  }
 }
 #bottom:not(:empty) {
   border-top: 1px solid var(--line);

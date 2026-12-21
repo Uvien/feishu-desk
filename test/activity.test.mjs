@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createActivity } from '../src/activity.mjs'
+import { localWorkspaces } from '../src/workspaces.mjs'
 
 const dispatch = {
   item: {
@@ -51,7 +52,12 @@ function fixture() {
       },
     },
   }
-  return { ...createActivity(orca), orca, data, calls, methods, workspaces, agents }
+  const activity = createActivity(orca)
+  function record({ workspaceId, ...args }) {
+    const workspace = localWorkspaces(workspaces).get(workspaceId) ?? { id: workspaceId }
+    return activity.record({ workspace, ...args })
+  }
+  return { ...activity, record, orca, data, calls, methods, workspaces, agents }
 }
 
 function denied() {
@@ -180,6 +186,7 @@ test('打开前复查原工作区和终端归属，未命中时不聚焦，绝�
     ['workspace.list', undefined],
     ['workspace.open', { workspaceId: 'w1' }],
     ['terminal.list', { workspaceId: 'w1' }],
+    ['workspace.list', undefined],
     ['terminal.focus', { terminalId: 't1' }],
   ]
   assert.deepEqual(await open(uid), { focused: true })
@@ -202,6 +209,39 @@ test('打开前复查原工作区和终端归属，未命中时不聚焦，绝�
     await assert.rejects(open(uid), /工作区写入权限/)
     assert.deepEqual(calls, expected.slice(0, 2))
   }
+})
+
+test('查询终端期间切换分支，工作区已打开但不聚焦原终端', async () => {
+  const { record, list, open, calls, methods, workspaces } = fixture()
+  await record(dispatch)
+  const [{ uid }] = await list()
+  methods['terminal.list'] = () => {
+    workspaces[0].branch = 'other'
+    return { terminals: [{ id: 't1' }], truncated: false }
+  }
+  calls.length = 0
+  assert.deepEqual(await open(uid), { focused: false })
+  assert.deepEqual(
+    calls.map(([name]) => name),
+    ['workspace.list', 'workspace.open', 'terminal.list', 'workspace.list'],
+  )
+})
+
+test('补查命中原终端后无法复核工作区时不聚焦', async () => {
+  const { record, list, open, calls, methods } = fixture()
+  await record(dispatch)
+  const [{ uid }] = await list()
+  methods['terminal.list'] = () => ({ terminals: [], truncated: true })
+  methods['workspace.readContext'] = () => {
+    methods['workspace.list'] = denied
+    return { workspaceId: 'w1', terminals: [{ id: 't1' }] }
+  }
+  calls.length = 0
+  assert.deepEqual(await open(uid), { focused: false })
+  assert.deepEqual(
+    calls.map(([name]) => name),
+    ['workspace.list', 'workspace.open', 'terminal.list', 'workspace.readContext', 'workspace.list'],
+  )
 })
 
 test('终端列表截断时，只接受同一工作区聚焦上下文中的原终端', async () => {
@@ -307,16 +347,13 @@ test('记录时不接受远端、WSL 或重复标识作为可打开目标，核�
 })
 
 test('写入失败不会卡住后续请求，错误不泄漏原始信息，无法核验的记录不能事后绑定其他工作区', async () => {
-  const { record, list, clear, open, orca, methods } = fixture()
+  const { record, list, clear, open, orca } = fixture()
   const storage = { ...orca.storage }
-  const workspaceList = methods['workspace.list']
   await assert.rejects(record({ ...dispatch, terminalId: '' }), /派发信息/)
   orca.storage.set = denied
   await assert.rejects(record(dispatch), /无法保存最近开发记录/)
   orca.storage = { ...storage }
-  methods['workspace.list'] = denied
-  await record(dispatch)
-  methods['workspace.list'] = workspaceList
+  await record({ ...dispatch, workspace: { id: dispatch.workspaceId } })
   const [row] = await list()
   assert.equal(row.available, false)
   assert.equal(row.state, 'unknown')

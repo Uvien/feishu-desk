@@ -320,7 +320,7 @@
     { name: '活动中心', branch: 'feature/calendar', id: 'w1' },
     { name: '客户端', branch: 'main', id: 'w2' },
   ]
-  const state = new Map([['30160', { name: workspaces[0].name, workspaceId: 'w1' }]])
+  const state = new Map([['30160', { name: workspaces[0].name, workspaceId: 'w1', branch: workspaces[0].branch }]])
   const stars = new Set([rows[0], rows[2]].map((item) => `${item.projectKey}:${item.id}`))
   const entries = new Map()
   let custom = ''
@@ -364,6 +364,8 @@
         )
       case 'activity':
         return structuredClone(activities)
+      case 'recovery':
+        return []
       case 'clearActivity':
         activities.length = 0
         return []
@@ -422,9 +424,23 @@
               }
             : null,
         }
+        doc.sections = splitSections(doc.content)
+        doc.snapshot = 'demo-' + p.index + '-' + doc.revision
         versions[p.index] = doc
         return doc
       }
+      case 'workspaceChoices':
+        return { workspaces, currentId: 'w1' }
+      case 'workspaceItems': {
+        const workspace = workspaces[0]
+        const items = rows.filter((row) => state.get(row.id)?.workspaceId === workspace.id)
+          .map(({ projectKey, projectName, id, title }) => ({ projectKey, projectName, id, title, verified: true }))
+        return { workspace, items, truncated: false }
+      }
+      case 'openWorkspace':
+        return { opened: true }
+      case 'openSession':
+        return { focused: true }
       case 'targets':
         return {
           workspaces,
@@ -439,7 +455,7 @@
         return custom
       case 'bind': {
         const w = workspaces.find((w) => w.id === p.workspaceId)
-        const saved = w ? { workspaceId: w.id, name: w.name } : null
+        const saved = w ? { workspaceId: w.id, name: w.name, branch: w.branch } : null
         state.set(p.token, saved)
         return saved
       }
@@ -453,13 +469,16 @@
           .replaceAll('{{workspace}}', workspaces.find((w) => w.id === p.workspaceId).name)
         return {
           ticket: 'demo',
+          workspace: workspaces.find((w) => w.id === p.workspaceId),
           expires: Date.now() + 120000,
           prompt: [
             '离线演示，未连接飞书或 Agent。',
             task,
             '#' + item.id + ' ' + item.title,
             item.description,
-            ...p.indices.map((i) => versions[i].content),
+            ...p.indices.map((ref) => Number.isInteger(ref)
+              ? versions[ref].content
+              : window.DeskSections.text(versions[ref.index], ref.sections)),
           ].join('\n\n'),
         }
       }

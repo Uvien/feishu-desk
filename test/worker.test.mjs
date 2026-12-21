@@ -37,6 +37,7 @@ function fixture() {
       },
     },
   }
+  const local = { id: target.workspaceId, name: '本机示例', hostId: 'local', path: '/sample' }
   const orca = {
     storage,
     host: {
@@ -44,7 +45,7 @@ function fixture() {
         if (method === 'workspace.list')
           return {
             workspaces: [
-              { id: target.workspaceId, name: '本机示例', hostId: 'local', path: '/sample' },
+              { ...local },
               { id: 'other', name: '远端示例', hostId: 'ssh:demo', path: '/other' },
             ],
           }
@@ -61,7 +62,7 @@ function fixture() {
     assert.deepEqual([program, ...args], ['orca', 'agent', 'installed', '--json'])
     return { result: { agents: [{ id: target.agent }] } }
   })
-  return { api: handlers(orca, services, dispatch), services, storage, fetched, sent }
+  return { api: handlers(orca, services, dispatch), services, storage, fetched, sent, local, host: orca.host }
 }
 
 test('列表隐藏描述，文档只允许按本次详情中的有效整数索引读取', async () => {
@@ -140,7 +141,8 @@ test('同一文档并发刷新时，迟到的响应不能覆盖已缓存的新�
   const latest = await api.document({ token, index: 0 }, 'a')
   pending.resolve({ ...latest, content: '过期正文' })
   await assert.rejects(late, /过期/)
-  const { prompt } = await api.prepare({ token, ...target, indices: [0] }, 'a')
+  const { targetVersion } = await api.targets({ token }, 'a')
+  const { prompt } = await api.prepare({ token, targetVersion, ...target, indices: [0] }, 'a')
   assert.ok(prompt.includes(latest.content))
   assert.doesNotMatch(prompt, /过期正文/)
 })
@@ -154,11 +156,13 @@ test('派发仅带入选中且去重的最新正文，跨面板拒绝，并发�
   const latest = await api.document({ token, index: 0 }, 'a')
   assert.equal(latest.diff.previous, first.revision)
   assert.deepEqual(latest.diff.added, [latest.content])
-  const empty = await api.prepare({ token, ...target, indices: [] }, 'a')
+  const { targetVersion } = await api.targets({ token }, 'a')
+  const empty = await api.prepare({ token, targetVersion, ...target, indices: [] }, 'a')
   assert.doesNotMatch(empty.prompt, /正文甲|正文乙/)
   const { ticket, prompt } = await api.prepare(
     {
       token,
+      targetVersion,
       ...target,
       indices: [0, 0],
       instruction: '分析 {{workitem.title}}',
@@ -191,12 +195,13 @@ test('模板支持读取、更新和清空，超限或类型错误不覆盖原�
   assert.equal(await api.template({}), '')
 })
 
-test('绑定只保存本机名单中的名称和 ID，按项目和工作项隔离并可解除', async () => {
+test('绑定向面板只返回工作区展示字段，按项目和工作项隔离并可解除', async () => {
   const { api } = fixture()
   const { token } = await api.detail({ ref }, 'a')
-  const saved = { workspaceId: target.workspaceId, name: '本机示例' }
-  assert.deepEqual(await api.bind({ token, ...target, name: '伪造' }, 'a'), saved)
-  await assert.rejects(api.bind({ token, workspaceId: 'other' }, 'a'), /工作区/)
+  const { targetVersion } = await api.targets({ token }, 'a')
+  const saved = { workspaceId: target.workspaceId, name: '本机示例', branch: null, project: null }
+  assert.deepEqual(await api.bind({ token, targetVersion, ...target, name: '伪造' }, 'a'), saved)
+  await assert.rejects(api.bind({ token, targetVersion, workspaceId: 'other' }, 'a'), /工作区/)
   for (const other of [
     { ...ref, projectKey: 'other' },
     { ...ref, id: '102' },
@@ -217,7 +222,8 @@ test('存储写入失败不暴露底层异常', async () => {
   }
   const safe = (err) => /保存失败/.test(err.message) && !err.message.includes('敏感示例')
   await assert.rejects(api.template({ value: '示例' }), safe)
-  await assert.rejects(api.bind({ token, ...target }, 'a'), safe)
+  const { targetVersion } = await api.targets({ token }, 'a')
+  await assert.rejects(api.bind({ token, targetVersion, ...target }, 'a'), safe)
 })
 
 test('快速换单只让最后一次请求占用面板会话', async () => {
@@ -236,7 +242,8 @@ test('快速换单只让最后一次请求占用面板会话', async () => {
 test('重新读取文档或切换需求后，旧的确认操作不得派发', async () => {
   const { api, sent } = fixture()
   const { token } = await api.detail({ ref }, 'a')
-  const request = { token, ...target, indices: [] }
+  const { targetVersion } = await api.targets({ token }, 'a')
+  const request = { token, targetVersion, ...target, indices: [] }
   const p1 = await api.prepare(request, 'a')
   await api.document({ token, index: 0 }, 'a')
   await assert.rejects(api.launch(p1, 'a'), /重新预览/)
@@ -254,4 +261,164 @@ test('两个窗口同时设置星标时，按项目和单号分别保存且能�
   await assert.rejects(api.stars({ key: 'a:文档正文', value: true }), /无效/)
   assert.deepEqual(await api.stars({ key: 'a:81', value: false }), ['b:81'])
   assert.deepEqual(storage.get('stars'), ['b:81'])
+})
+
+test('预览期间刷新正文时拒绝旧结果，新的指令只包含刷新后的正文', async () => {
+  const { api, sent } = fixture()
+  const { token } = await api.detail({ ref }, 'a')
+  const options = await api.targets({ token }, 'a')
+  assert.equal('fingerprint' in options.workspaces[0], false)
+  const input = { token, targetVersion: options.targetVersion, ...target, indices: [0] }
+  await api.document({ token, index: 0 }, 'a')
+  const pending = api.prepare(input, 'a')
+  const latest = await api.document({ token, index: 0 }, 'a')
+  await assert.rejects(pending, /重新预览/)
+  const preview = await api.prepare(input, 'a')
+  assert.equal('fingerprint' in preview.workspace, false)
+  assert.ok(preview.prompt.includes(latest.content))
+  assert.doesNotMatch(preview.prompt, /正文甲1/)
+  assert.equal(sent.length, 0)
+})
+
+test('重新打开配置时作废未完成的预览，旧请求不能替代最后一次选择', async () => {
+  const { api, sent } = fixture()
+  const { token } = await api.detail({ ref }, 'a')
+  const input = { token, ...target, indices: [] }
+  await assert.rejects(api.prepare(input, 'a'), /选择本机工作区/)
+  input.targetVersion = (await api.targets({ token }, 'a')).targetVersion
+  const old = api.prepare(input, 'a')
+  const next = api.prepare(input, 'a')
+  await assert.rejects(old, /重新预览/)
+  const preview = await next
+  await api.targets({ token }, 'a')
+  await assert.rejects(api.launch(preview, 'a'), /重新预览/)
+  assert.equal(sent.length, 0)
+})
+
+test('候选列表刷新后回包丢失，旧选择无法绑定或派发，重选后可恢复', async () => {
+  const { api, local, sent } = fixture()
+  const { token } = await api.detail({ ref }, 'a')
+  const { targetVersion } = await api.targets({ token }, 'a')
+  const input = { token, ...target, targetVersion, indices: [] }
+  local.path = '/changed'
+  assert.deepEqual(await api.prepare(input, 'a'), { workspaceChanged: true })
+  await api.targets({ token }, 'a')
+  assert.deepEqual(await api.prepare(input, 'a'), { workspaceChanged: true })
+  await assert.rejects(api.bind(input, 'a'), /工作区已变化/)
+  assert.equal(sent.length, 0)
+  input.targetVersion = (await api.targets({ token }, 'a')).targetVersion
+  const { ticket } = await api.prepare(input, 'a')
+  await api.launch({ ticket }, 'a')
+  assert.equal(sent.length, 1)
+})
+
+test('旧关联和同名换路径需手动核对，绑定只保存指纹和展示字段', async () => {
+  const { api, storage, local } = fixture()
+  const key = 'binding:sample:101'
+  storage.set(key, { name: local.name, workspaceId: local.id })
+  const { token } = await api.detail({ ref }, 'a')
+  const choices = await api.targets({ token }, 'a')
+  assert.equal(choices.verifyBinding, true)
+  await api.bind({ token, ...target, targetVersion: choices.targetVersion }, 'a')
+  assert.deepEqual(Object.keys(storage.get(key)).sort(), ['branch', 'fingerprint', 'name', 'project', 'projectName', 'title', 'workspaceId'])
+  assert.equal((await api.targets({ token }, 'a')).verifyBinding, false)
+  local.path = '/elsewhere'
+  const reopened = await api.detail({ ref }, 'a')
+  assert.equal((await api.targets({ token: reopened.token }, 'a')).verifyBinding, true)
+})
+
+test('等待回执时不能提前确认，回执丢失后保留独立记录', async () => {
+  const { api, host, sent } = fixture()
+  const { token } = await api.detail({ ref }, 'a')
+  const { targetVersion } = await api.targets({ token }, 'a')
+  const preview = await api.prepare({ token, targetVersion, ...target, indices: [] }, 'a')
+  const started = Promise.withResolvers()
+  const reply = Promise.withResolvers()
+  const call = host.call
+  host.call = (method, input) => {
+    if (method !== 'agent.launch') return call(method, input)
+    sent.push(input)
+    started.resolve()
+    return reply.promise
+  }
+  const launching = api.launch(preview, 'a')
+  await started.promise
+  const [row] = await api.recovery()
+  assert.equal(row.launching, true)
+  await assert.rejects(api.resolveRecovery({ uid: row.uid, confirmed: true }), /正在启动/)
+  reply.resolve({})
+  await assert.rejects(launching, /无法确认/)
+  assert.equal((await api.recovery())[0].launching, false)
+  await api.resolveRecovery({ uid: row.uid, confirmed: true })
+  assert.equal(sent.length, 1)
+})
+
+test('启动保护写入期间切分支，复查拦截并释放待核对记录', async () => {
+  const { api, local, storage, sent } = fixture()
+  const { token } = await api.detail({ ref }, 'a')
+  const { targetVersion } = await api.targets({ token }, 'a')
+  const preview = await api.prepare({ token, targetVersion, ...target, indices: [] }, 'a')
+  const set = storage.set.bind(storage)
+  storage.set = (key, value) => {
+    if (key === 'recovery:v1' && value.length) local.branch = 'next'
+    return set(key, value)
+  }
+  await assert.rejects(api.launch(preview, 'a'), /工作区已变化/)
+  assert.deepEqual(await api.recovery(), [])
+  assert.equal(sent.length, 0)
+})
+
+test('宿主明确拒绝过大的指令时清理待核对记录，确认票据仍然只用一次', async () => {
+  const { api, host } = fixture()
+  const { token } = await api.detail({ ref }, 'a')
+  const { targetVersion } = await api.targets({ token }, 'a')
+  const preview = await api.prepare({ token, targetVersion, ...target, indices: [] }, 'a')
+  const call = host.call
+  host.call = (method, input) => {
+    if (method === 'agent.launch') throw Object.assign(new Error(), { code: 'too_large' })
+    return call(method, input)
+  }
+  await assert.rejects(api.launch(preview, 'a'), /过长/)
+  assert.deepEqual(await api.recovery(), [])
+  await assert.rejects(api.launch(preview, 'a'), /已使用/)
+})
+
+test('节选按 Worker 快照取正文，保留原版本和章节位置，未选择的章节不参与派发', async () => {
+  const { api, services, sent } = fixture()
+  const content = '# 开始\n第一段\n# 忽略标题\n不应传出\n# 结束\n第三段'
+  services.documents.fetch = async url => ({ url, content, revision: '18', title: '示例', mediaCount: 0 })
+  const { token } = await api.detail({ ref }, 'a')
+  const { snapshot } = await api.document({ token, index: 0 }, 'a')
+  const { targetVersion } = await api.targets({ token }, 'a')
+  const selection = { index: 0, snapshot, sections: [0, 2], content: '来自面板的正文' }
+  const preview = await api.prepare({ token, ...target, targetVersion, indices: [selection] }, 'a')
+  const data = JSON.parse(preview.prompt.split('<外部资料>\n')[1].split('\n</外部资料>')[0])
+  const [doc] = data.勾选文档
+  assert.deepEqual(doc.选用章节, { 序号: [1, 3], 总数: 3 })
+  assert.equal(doc.版本, '18')
+  assert.match(doc.正文, /第一段[\s\S]*第三段/)
+  assert.doesNotMatch(preview.prompt, /不应传出|忽略标题|来自面板/)
+  assert.ok(!preview.prompt.includes(snapshot))
+  await api.launch({ ticket: preview.ticket }, 'a')
+  assert.equal(sent[0].prompt, preview.prompt)
+})
+
+test('版本号相同的刷新也作废旧章节引用，不接受空选、越界、重复或乱序', async () => {
+  const { api, services, sent } = fixture()
+  const { token } = await api.detail({ ref }, 'a')
+  const { targetVersion } = await api.targets({ token }, 'a')
+  services.documents.fetch = async url => ({ url, content: '## 甲\n内容一\n## 乙\n内容二', revision: '' })
+  const old = await api.document({ token, index: 0 }, 'a')
+  const { snapshot } = await api.document({ token, index: 0 }, 'a')
+  const input = { token, ...target, targetVersion }
+  const part = { index: 0, snapshot, sections: [1] }
+  assert.notEqual(old.snapshot, snapshot)
+  await assert.rejects(api.prepare({ ...input, indices: [{ ...part, snapshot: old.snapshot }] }, 'a'), /刷新/)
+  for (const sections of [null, [], [0, 0], [1, 0], [-1], ['0'], [2], [0.5], [0, 1, 2]]) {
+    await assert.rejects(api.prepare({ ...input, indices: [{ ...part, sections }] }, 'a'), /章节/)
+  }
+  for (const indices of [[part, 0], [0, part], [part, part]]) {
+    await assert.rejects(api.prepare({ ...input, indices }, 'a'), /重复/)
+  }
+  assert.equal(sent.length, 0)
 })

@@ -242,6 +242,52 @@ test('跨周刷新后旧稿仍属于原日期，新周草稿独立', () => {
   assert.equal(controls.draft.value, '')
 })
 
+test('周日编辑上周草稿，跨周后可继续编辑，切回旧稿不覆盖另两周', () => {
+  const data = { now: monday - 1 }
+  const { controls, input, click, refresh } = setup(data)
+  input('draft', '周日稿')
+  click('previous')
+  input('notes', '旧进展')
+  input('draft', '旧正文')
+  assert.equal(controls.older.hidden, true)
+
+  data.now = monday
+  refresh()
+  assert.equal(controls.range.textContent, '2026-12-21 至 2026-12-27')
+  assert.equal(controls.older.hidden, false)
+  assert.equal(controls.older.value, '2026-12-21')
+  assert.equal(controls.current['aria-pressed'], 'false')
+  assert.equal(controls.previous['aria-pressed'], 'false')
+  assert.equal(controls.draft.value, '旧正文')
+  input('draft', '续写旧正文')
+
+  click('current')
+  assert.equal(controls.draft.value, '')
+  input('draft', '周一稿')
+  click('previous')
+  assert.equal(controls.draft.value, '周日稿')
+  assert.match(controls.older.innerHTML, /value="2026-12-21"/)
+  controls.older.value = '2026-12-21'
+  controls.older.onchange()
+  assert.equal(controls.notes.value, '旧进展')
+  assert.equal(controls.draft.value, '续写旧正文')
+  click('current')
+  assert.equal(controls.draft.value, '周一稿')
+})
+
+test('跨周直接切换后可找回仅填写进展的旧稿，生成沿用原日期', () => {
+  const data = { now: monday - 1 }
+  const { controls, input, click, generate } = setup(data)
+  click('previous')
+  input('notes', '尚未生成')
+  data.now = monday
+  click('current')
+  assert.equal(controls.notes.value, '')
+  controls.older.value = '2026-12-21'
+  controls.older.onchange()
+  assert.match(generate(), /2026-12-21 至 2026-12-27[\s\S]*尚未生成/)
+})
+
 test('手写稿替换后可按周撤销，恢复原生成基准且不回滚进展，来回切换保留新版手改', () => {
   const { controls, input, click, generate, refresh, mount } = setup()
   const manual = '# 手写稿\n尾行\n'

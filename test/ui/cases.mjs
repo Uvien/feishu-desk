@@ -14,7 +14,7 @@ const marker = '<script data-ui-probe>window.__uiProbeRan = true</script>'
 const template = '核对 {{workitem.id}} </textarea>' + marker
 
 /** 在首屏请求之前接管演示函数，每个页面独立记录调用和控制一次响应。 */
-function installDemo({ title, probe, fail, bridge, empty, largeDoc, expired }) {
+function installDemo({ title, probe, fail, bridge, empty, largeDoc, expired, paged }) {
   const state = (window.__cases = { calls: [], fail })
   let demo
   async function invoke(name, input = {}) {
@@ -33,6 +33,15 @@ function installDemo({ title, probe, fail, bridge, empty, largeDoc, expired }) {
     }
     if (name === 'list') {
       if (empty) return { items: [], total: 0, hasMore: false }
+      if (paged) {
+        const [target, next] = result.items
+        // 同一工作项在两页各有一个节点，刷新时不能提前选中第一页的节点。
+        if (input.page === 2) return { items: structuredClone([target, next]), total: 52, hasMore: false }
+        const items = Array.from({ length: 50 }, (_, i) => i
+          ? { ...next, id: String(70000 + i) }
+          : { ...target, node: '另一节点' })
+        return { items, total: 52, hasMore: true }
+      }
       if (title) result.items[0].title = title
       state.items = result.items
     }
@@ -416,6 +425,25 @@ scenario(
   },
   { fail: 'list' },
 )
+
+scenario('刷新后加载第二页，恢复原节点、导航和文档勾选', 1220, async ({ page, open, click, calls }) => {
+  await click('more')
+  await open(50)
+  const doc = page.locator('[data-select="0"]')
+  await doc.check()
+  await page.waitForSelector('.doc.included')
+  const count = (await calls('detail')).length
+  await page.click('#sync')
+  await page.waitForSelector('#sync:enabled')
+  assert.equal(await page.locator('#rows .current').count(), 0)
+  await click('more')
+  await page.waitForSelector('#rows .entry:nth-child(51).current')
+  assert.ok(await page.isEnabled('#prev'))
+  assert.ok(await page.isEnabled('#next'))
+  await click('row', 50)
+  assert.ok(await doc.isChecked())
+  assert.equal((await calls('detail')).length, count)
+}, { paged: true })
 
 scenario('详情加载失败后刷新可恢复', 390, async ({ page, open, click, action }) => {
   await open()

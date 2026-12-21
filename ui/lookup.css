@@ -1,0 +1,123 @@
+/* 筛选时固定弹框上沿，让输入框留在原位。 */
+#drawer[data-kind='lookup'] {
+  --lookup-pad: clamp(12px, 3vw, 20px);
+  width: 548px;
+  max-height: min(640px, 90dvh);
+  margin: max(5dvh, (100dvh - 640px) * 0.4) auto auto;
+}
+#drawer[data-kind='lookup'] .dialogtop {
+  padding: 13px var(--lookup-pad);
+}
+#drawer[data-kind='lookup'] .scroll {
+  padding: 0 var(--lookup-pad) 8px;
+}
+.lookup-head {
+  padding: 15px 0;
+  gap: 11px;
+}
+.lookup-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  color: var(--accent);
+  background: var(--wash);
+  border-radius: 10px;
+}
+.lookup-context strong,
+[data-workspace-item] strong,
+.lookup-empty strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--fg);
+}
+.lookup-context .hint {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  margin-top: 2px;
+}
+.lookup-context span,
+[data-workspace-item] .caution {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.lookup-context span {
+  font: 12px/1.6 var(--mono);
+}
+.lookup-filter {
+  padding: 0 10px;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  margin-bottom: 8px;
+}
+.lookup-filter:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--wash);
+}
+.lookup-filter input {
+  color: var(--fg);
+  background: none;
+  border: 0;
+  outline: none;
+  padding-inline: 0;
+}
+.lookup-filter input::placeholder {
+  color: var(--muted);
+}
+.lookup-partial {
+  padding: 4px 0;
+}
+#lookup-results {
+  margin-inline: -8px;
+}
+[data-workspace-item] {
+  width: 100%;
+  padding: 11px 8px;
+  text-align: left;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  outline-offset: -2px;
+}
+[data-workspace-item] small {
+  display: block;
+  margin-top: 3px;
+}
+.lookup-id {
+  font: 12px var(--mono);
+  color: var(--accent);
+}
+[data-workspace-item]:is(:hover, :focus-visible) strong {
+  color: var(--accent);
+}
+.lookup-empty {
+  text-align: center;
+  padding: 26px 12px 32px;
+}
+.lookup-empty strong {
+  margin-bottom: 4px;
+}
+@media (max-width: 735px) {
+  #workspaceLookup {
+    min-width: 24px;
+    padding: 5px;
+  }
+  #workspaceLookup svg {
+    width: 16px;
+    height: 16px;
+  }
+}
+@media (max-width: 390px) {
+  .lookup-icon {
+    display: none;
+  }
+  .lookup-head {
+    gap: 7px;
+    padding: 12px 0;
+  }
+}

@@ -1,5 +1,6 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import * as service from '../src/worker.mjs'
+import { createDispatch } from '../src/dispatch.mjs'
 
 test('个人模板可在面板和主标签页共用，未生成的预览不能派发', async () => {
   const host = mockHost({ storage: {} })
@@ -88,6 +89,100 @@ test('缺少插件存储权限时拒绝导出和预览，不能读取或写入�
     }
     assert.deepEqual(host.calls.map(({ method }) => method), ['storage.keys', 'storage.keys'])
     assert.deepEqual(host.refusals.map(({ code }) => code), ['capability_denied', 'capability_denied'])
+  } finally {
+    await worker.deactivate()
+  }
+})
+
+test('仅工作区和私有存储权限也能绑定、重开和反查，不调用 Agent', async () => {
+  const ws = { id: 'local', name: '示例', path: '/example', kind: 'worktree', branch: 'main', hostId: 'local' }
+  const host = mockHost({
+    capabilities: ['workspace:read', 'workspace:write', 'storage:own'],
+    results: {
+      'workspace.list': { workspaces: [ws], truncated: false },
+      'workspace.readContext': { workspaceId: ws.id, displayName: ws.name, branch: ws.branch, terminals: [] },
+      'workspace.open': { opened: true },
+    },
+  })
+  const ref = { projectKey: 'demo', id: '1' }
+  const plugin = {
+    default(orca) {
+      const project = { detail: async () => ({ ...ref, title: '合成示例', description: '' }) }
+      const api = service.handlers(orca, { project }, {})
+      for (const name of ['detail', 'workspaceChoices', 'bind', 'openWorkspace', 'workspaceItems']) {
+        orca.panels.handle('desk.' + name, (input, ctx) => api[name](input, ctx.panel.id))
+      }
+    },
+  }
+  const first = await mountWorker(plugin, { host })
+  try {
+    const { token } = await first.request('desk.detail', { ref })
+    const { targetVersion } = await first.request('desk.workspaceChoices', { token })
+    await first.request('desk.bind', { token, workspaceId: ws.id, targetVersion })
+  } finally {
+    await first.deactivate()
+  }
+  const next = await mountWorker(plugin, { host })
+  try {
+    const { token, saved } = await next.request('desk.detail', { ref })
+    assert.equal(saved.branch, 'main')
+    assert.deepEqual(await next.request('desk.openWorkspace', { token }), { opened: true })
+    const { items } = await next.request('desk.workspaceItems', {})
+    assert.equal(items.length, 1)
+    assert.equal(items[0].id, ref.id)
+    assert.equal(items[0].verified, true)
+    assert.deepEqual(host.callsOf('workspace.open'), [{ workspaceId: ws.id }])
+    assert.ok(host.calls.every(({ method }) => /^(workspace|storage)\./.test(method)))
+    assert.deepEqual(host.refusals, [])
+  } finally {
+    await next.deactivate()
+  }
+})
+
+test('清单授权覆盖派发、状态核验、返回原工作区和终端', async () => {
+  const ws = { id: 'w', name: '示例', path: '/sample', kind: 'worktree', hostId: 'local', branch: 'main' }
+  const target = { workspaceId: ws.id, agent: 'codex' }
+  const host = mockHost({ results: {
+    'workspace.list': { workspaces: [ws], truncated: false },
+    'workspace.readContext': { workspaceId: ws.id, displayName: ws.name, branch: ws.branch, terminals: [] },
+    'agent.launch': { terminalId: 't' },
+    'agents.list': { agents: [
+      { terminalId: 't', agent: target.agent, state: 'working', stateStartedAt: Date.now(), title: null },
+    ] },
+    'workspace.open': { opened: true },
+    'terminal.list': { terminals: [{ id: 't' }], truncated: false },
+    'terminal.focus': { focused: true },
+  } })
+  // 使用 Orca 的权限和参数检查，只替换需要本机账号的命令。
+  const worker = await mountWorker({
+    default(orca) {
+      const project = { detail: async () => ({
+        id: '1', projectKey: 'demo', title: '示例', description: 'https://example.feishu.cn/docx/One',
+      }) }
+      const documents = { fetch: async url => ({ url, content: '## 选中章节\n正文\n## 未选部分\n不传出' }) }
+      const dispatch = createDispatch(orca, async () => ({ agents: [{ id: target.agent }] }))
+      const api = service.handlers(orca, { project, documents }, dispatch)
+      for (const name of ['detail', 'document', 'targets', 'prepare', 'launch', 'activity', 'openActivity']) {
+        orca.panels.handle('desk.' + name, (input, ctx) => api[name](input, ctx.panel.id))
+      }
+    },
+  }, { host })
+  try {
+    const { token } = await worker.request('desk.detail', { ref: { id: '1', projectKey: 'demo' } })
+    const { targetVersion } = await worker.request('desk.targets', { token })
+    const { snapshot } = await worker.request('desk.document', { token, index: 0 })
+    const indices = [{ index: 0, snapshot, sections: [0] }]
+    const { ticket, prompt } = await worker.request('desk.prepare', { token, targetVersion, indices, ...target })
+    assert.equal(prompt.includes('选中章节'), true)
+    assert.equal(prompt.includes('未选部分'), false)
+    const receipt = await worker.request('desk.launch', { ticket })
+    assert.equal(receipt.terminalId, 't')
+    const [row] = await worker.request('desk.activity', {})
+    assert.equal(row.state, 'working')
+    const result = await worker.request('desk.openActivity', { uid: row.uid })
+    assert.equal(result.focused, true)
+    assert.deepEqual(host.callsOf('agent.launch'), [{ ...target, prompt }])
+    assert.deepEqual(worker.refusals, [])
   } finally {
     await worker.deactivate()
   }

@@ -1,7 +1,7 @@
 {
   "name": "feishu-desk",
   "private": true,
-  "version": "0.7.0",
+  "version": "0.9.1",
   "type": "module",
   "engines": {
     "node": ">=22.12"
@@ -10,7 +10,7 @@
     "build": "node scripts/build.mjs",
     "open": "node scripts/open-desk.mjs",
     "test": "node --test test/*.test.mjs",
-    "test:ui": "node test/ui/flows.mjs && node test/ui/cases.mjs && node test/ui/workbench.test.mjs && node test/ui/rail.test.mjs && node test/ui/installed.test.mjs && node test/ui/onboarding.test.mjs && node test/ui/weekly-flow.test.mjs",
+    "test:ui": "node test/ui/flows.mjs && node test/ui/cases.mjs && node test/ui/workbench.test.mjs && node test/ui/rail.test.mjs && node test/ui/installed.test.mjs && node test/ui/dispatch-flow.test.mjs && node test/ui/workspace-flow.test.mjs && node test/ui/section-flow.test.mjs && node test/ui/onboarding.test.mjs && node test/ui/weekly-flow.test.mjs",
     "verify": "node scripts/verify-release.mjs dist/plugin dist/feishu-desk.zip",
     "check": "npm run build && npm test && npm run verify",
     "check:orca": "node scripts/check-orca.mjs",
