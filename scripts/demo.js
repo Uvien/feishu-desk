@@ -122,6 +122,7 @@
 
   const activities = [0, 5, 1, 3, 7].map((index, n) => {
     const t = rows[index]
+    const workspace = index === 1 ? workspaces[1] : workspaces[0]
     const at = Date.now() - (n + 1) * 720000
     return {
       uid: 'sample-' + n,
@@ -131,10 +132,11 @@
       title: t.title,
       type: t.type,
       stage: t.status,
-      workspaceId: 'w1',
-      workspaceName: workspaces[0].name,
-      branch: ['feature/filters', 'fix/dates', 'fix/paging', 'feature/layout', 'feature/empty-list'][n],
-      agent: n % 2 ? 'Claude' : 'Codex',
+      mode: ['analysis', 'bug', 'bug', 'build', 'analysis'][n],
+      workspaceId: workspace.id,
+      workspaceName: workspace.name,
+      branch: workspace.branch,
+      agent: n % 2 ? 'claude' : 'codex',
       terminalId: 'terminal-' + n,
       state: ['waiting', 'working', 'done', 'working', 'done'][n],
       available: true,
@@ -256,7 +258,7 @@
       }
       case 'prepare': {
         const { item, versions } = entries.get(p.token)
-        prepared = { ...item, agent: p.agent, workspaceId: p.workspaceId }
+        prepared = { ...item, agent: p.agent, workspaceId: p.workspaceId, mode: p.mode }
         const task = p.instruction
           .replaceAll('{{workitem.id}}', item.id)
           .replaceAll('{{workitem.title}}', item.title)

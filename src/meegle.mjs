@@ -133,13 +133,16 @@ export function createMeegle(run) {
       const nodes = data.work_item_current_node ?? []
       if (!Array.isArray(fields) || !Array.isArray(nodes)) throw new Error('工作项详情字段格式异常。')
       const priority = fields.find((field) => field?.key === 'priority')?.value
+      // 从链接打开的工作项可能不在待办列表，仍需保留团队配置使用的类型标识。
+      const typeKey = text(attr.work_item_type?.key || attr.work_item_type_key)
       return {
         id: expectedId,
         projectKey: key,
         projectName: text(project.name),
         title: text(attr.work_item_name),
         status: text(attr.work_item_status?.name),
-        type: text(attr.work_item_type?.name || attr.work_item_type?.key),
+        type: text(attr.work_item_type?.name) || typeKey,
+        typeKey,
         description: description(fields.find((field) => field?.key === 'description')?.value),
         url: text(attr.work_item_url || data.work_item_url),
         node: nodes

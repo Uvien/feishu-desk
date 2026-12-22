@@ -224,7 +224,7 @@ export function handlers(orca, services = createServices(), dispatch = createDis
       }
       return (await stored('custom')) || ''
     },
-    async prepare({ token, indices, workspaceId, targetVersion, agent, instruction }, panel) {
+    async prepare({ token, indices, workspaceId, targetVersion, agent, instruction, mode }, panel) {
       const s = current(panel, token)
       const docs = selectedDocuments(indices, s.cache)
       if (s.choices && s.choices.version !== targetVersion) return { workspaceChanged: true }
@@ -240,7 +240,7 @@ export function handlers(orca, services = createServices(), dispatch = createDis
       if (current(panel, token).preview !== pending) throw new Error('资料已变化，请重新预览。')
       if (result.workspaceChanged) return result
       const { workspace, ...preview } = result
-      s.preview = { ticket: result.ticket, workspace, agent }
+      s.preview = { ticket: result.ticket, workspace, agent, mode }
       const { id, name, project, branch } = workspace
       return { ...preview, workspace: { id, name, project, branch } }
     },
@@ -248,7 +248,7 @@ export function handlers(orca, services = createServices(), dispatch = createDis
       const s = sessions.get(panel)
       if (!s || !ticket || s.preview?.ticket !== ticket || opening.has(panel) || s.expires <= Date.now())
         throw new Error('面板或资料已变化，请重新预览。')
-      const { workspace, agent } = s.preview
+      const { workspace, agent, mode } = s.preview
       const target = { item: s.item, workspace, agent }
       let uid, receipt
       try {
@@ -256,7 +256,7 @@ export function handlers(orca, services = createServices(), dispatch = createDis
           uid = await recovery.begin(target)
           launching.add(uid)
         })
-        await activity.record({ ...target, terminalId: receipt.terminalId })
+        await activity.record({ ...target, mode, terminalId: receipt.terminalId })
         await recovery.finish(uid)
         return receipt
       } catch (error) {

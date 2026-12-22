@@ -31,7 +31,16 @@ function firstUse() {
       if (state.mode !== 'ready') throw new Error('找不到 meegle，请检查 CLI 安装和 PATH。')
       return { items: [item], total: 1, hasMore: false }
     }
-    if (name === 'detail') return { item, links: [] }
+    // 详情只给显示名，缺陷分类仍要识别待办中的自定义标识。
+    if (name === 'detail') {
+      const ref = input.url ? { ...item, id: '102', typeKey: 'Incident' } : item
+      return { item: { ...ref, type: '反馈' }, links: [] }
+    }
+    if (name === 'targets') {
+      const targets = await demo(name, input)
+      targets.agents.reverse()
+      return targets
+    }
     if (name === 'rules' && state.failRead && !input.developing) throw new Error('读取分类失败。')
     if (name === 'rules' && input.developing && state.failSave) throw new Error('保存失败，请重试。')
     if (name !== 'diagnostics') return demo(name, input)
@@ -121,6 +130,13 @@ async function checkSetup(p, show) {
   assert.equal(await p.innerText('#setup-finish'), '刷新待办')
   await show('ready')
   await p.click('#setup-finish')
+  const bugs = p.locator('[data-wb="group:bug"]')
+  await p.waitForSelector('.td-row')
+  assert.equal(await bugs.locator('b').textContent(), '0')
+  await bugs.click()
+  assert.ok(await p.isVisible('#rows .blank'))
+  assert.equal(await p.getAttribute('[data-value="bug"]', 'aria-pressed'), 'true')
+  await p.click('[data-wb="page:overview"]')
   await p.click('.td-row .td-main')
   await p.waitForSelector('#detail .subject-meta')
   assert.equal(await p.evaluate(() => window.setupTest.loads), 2)
@@ -144,6 +160,22 @@ async function checkSetup(p, show) {
   await p.evaluate(() => { window.setupTest.failSave = false })
   await p.click('#save-rules')
   assert.equal(await p.innerText('#detail .subject-meta .kind'), '缺陷')
+  await p.click('[data-wb="page:overview"]')
+  assert.equal(await bugs.locator('b').textContent(), '1')
+  await bugs.click()
+  await p.click('.row')
+  await p.click('[data-do="configure"]')
+  assert.equal(await p.getAttribute('#instruction', 'data-mode'), 'bug')
+  assert.equal(await p.inputValue('#agent'), 'claude')
+  await p.keyboard.press('Escape')
+  await p.click('[data-do="back"]')
+  await p.fill('#query', 'https://project.example.test/sample/detail/102')
+  await p.press('#query', 'Enter')
+  await p.locator('#detail .copy-id', { hasText: '#102' }).waitFor()
+  assert.equal(await p.innerText('#detail .subject-meta .kind'), '缺陷')
+  await p.click('[data-do="configure"]')
+  assert.equal(await p.getAttribute('#instruction', 'data-mode'), 'bug')
+  await p.keyboard.press('Escape')
   await p.click('[data-wb="page:overview"]')
   await p.click('[data-wb="group:doing"]')
   assert.equal(await p.innerText('.row .kind'), '缺陷')
@@ -202,6 +234,12 @@ try {
     await p.goto(url)
     await p.waitForSelector('.wb-summary')
     await show('overview')
+    const bug = p.locator('.td-filter[data-wb="group:bug"]')
+    assert.equal(await bug.locator('b').textContent(), '2')
+    await bug.click()
+    assert.equal(await p.getAttribute('[data-value="bug"]', 'aria-pressed'), 'true')
+    assert.deepEqual(await p.locator('.row .kind').allTextContents(), ['缺陷', '缺陷'])
+    await click('page:overview')
     await click('group:today')
     assert.equal(await p.locator('.row').count(), 2)
     await p.click('[data-value="all"]')

@@ -9,10 +9,29 @@
     ['工作项链接', '{{workitem.url}}'],
     ['工作区名称', '{{workspace}}'],
   ]
+  const templates = {
+    analysis: {
+      title: '需求分析', glyph: 'file', summary: '梳理范围和验收条件',
+      instruction: '只做分析，不修改文件。结合工作项、已选资料和项目现状，梳理目标、影响范围和边界条件，列出可验证的验收条件和待确认问题。',
+    },
+    bug: {
+      title: 'Bug 定位', glyph: 'bug', summary: '查找触发条件和根因',
+      instruction: '只做定位，不修改文件。对比预期和实际表现，梳理复现条件，排查相关代码、配置或数据。列出证据，区分已确认的原因与推测，给出验证方法和修复建议。',
+    },
+    build: {
+      title: '开发实现', glyph: 'code', summary: '修改代码并运行测试',
+      instruction: '遵循项目规范，按已确认的需求或修复方案完成开发。补充并运行相关测试，说明改动、验证结果和剩余风险。缺少关键信息时先提问，不要自行提交或推送。',
+    },
+    test: {
+      title: '测试用例',
+      instruction: '按正常流程、边界条件和回归风险整理可执行的测试用例，列出前置条件与预期结果。不要改动文件。',
+    },
+    personal: { title: '个人模板' },
+  }
   // 草稿随编辑框和预览节点传递，关闭弹窗后不保留到下一次派发。
   const drafts = new WeakMap()
   const byteLimit = 32 * 1024
-  const scopeWarning = '<div class="compose-risk">即使不勾选文档正文，也会传出工作项原始描述及其中的链接。</div>'
+  const scopeWarning = '<div class="compose-risk">不勾选文档正文也会传出工作项原始描述及其中的链接。</div>'
   const encoder = new TextEncoder()
   const bytes = (text) => encoder.encode(text ?? '').length
   const size = (n) => (n < 1024 ? n + ' B' : (n / 1024).toFixed(1) + ' KiB')
@@ -124,26 +143,45 @@
     return update
   }
 
+  /** 常用任务并排显示，辅助模板共用同一组选中状态与草稿。 */
+  function taskPicker(icon) {
+    const main = [], other = []
+    for (const [key, { title, glyph, summary }] of Object.entries(templates)) {
+      const start = `<button type="button" data-mode="${key}" aria-label="${title}">`
+      if (glyph) {
+        main.push(`${start}<span>${icon(glyph, 17)}${title}${icon('check', 15)}</span>
+          <small>${summary}</small></button>`)
+      } else {
+        other.push(`${start}${icon('check', 14)}${title}</button>`)
+      }
+    }
+    return `<div class="compose-modes" role="group" aria-label="本次任务">
+      <div class="compose-heading">本次任务<div class="compose-other">${other.join('')}</div></div>
+      <div class="compose-main">${main.join('')}</div>
+    </div>`
+  }
+
   function config(ctx) {
-    const { modal, esc, icon, option, templates, mode, draft, custom, targets, chosen, data, docs } = ctx
+    const { modal, esc, icon, option, mode, draft, custom, targets, chosen, data, docs } = ctx
     const { agents } = targets
-    const agent = chosen.agent || agents.find((a) => a.id === 'codex')?.id || agents[0]?.id
-    const state = drafts.get($('#instruction') || $('.prompt')) || {
+    const agent = chosen.agent || agents[0]?.id
+    const workspaceId = chosen.workspaceId ?? (targets.verifyBinding ? '' : data.saved?.workspaceId ?? targets.currentId)
+    // 仅预览返回和目标刷新延续本次编辑。重新打开配置时从模板开始。
+    const resume = chosen.workspaceId !== undefined && drafts.get($('#instruction') || $('.prompt'))
+    const state = resume || {
+      workspaceId,
+      byWorkspace: new Map(),
       values: new Map(),
       // 只允许调整本次已选正文，返回修改时仍可恢复刚取消的勾选。
       files: docs.flatMap((entry, index) =>
         entry.checked ? [{ index, entry, length: bytes(window.DeskSections.text(entry.doc, entry.selected ?? null)) }] : [],
       ),
     }
-    const { values, files } = state
-    const modes = Object.entries(templates).map(
-      ([key, [title]]) =>
-        `<button type="button" data-mode="${esc(key)}">${icon('check', 14)}${esc(title)}</button>`,
-    )
-
+    const { files } = state
     modal(
       '交给 Agent',
       `<div class="compose">
+        ${taskPicker(icon)}
         <div class="compose-targets">
           ${workspaceField(icon)}
           <div>
@@ -154,24 +192,22 @@
             </select>
           </div>
         </div>
-        ${scopeWarning}
         <div>
-          <div class="compose-heading">操作模板<span class="hint">切换时保留各自草稿</span></div>
-          <div class="compose-modes" role="group" aria-label="操作模板">${modes.join('')}</div>
+          ${editor('instruction', '本次指令<span class="hint">切换任务保留草稿</span>')}
+          <p class="compose-fields hint" id="build-note" hidden>将新建会话。请在指令中补充已确认的结论和验收条件，旧对话不会自动带入。</p>
         </div>
-        ${editor('instruction', '本次指令')}
         ${materials(ctx, files, true)}
       </div>`,
-      `<span class="compose-budget hint" role="status"></span>
+      `<span class="compose-budget hint" role="status" title="预览时另计变量展开、转义和附加字段"></span>
        ${cancel}<button type="button" class="primary" data-do="review">预览派发 ${icon('arrow', 15)}</button>`,
-      data.item.title,
+      `#${data.item.id} · ${data.item.title || '未命名工作项'}`,
       'config',
     )
     const field = $('#instruction')
     const buttons = $('.compose-modes').querySelectorAll('[data-mode]')
     const update = trackLength(field)
     drafts.set(field, state)
-    if (draft != null) values.set(mode, draft)
+    if (draft != null) state.values.set(mode, draft)
 
     const description = bytes(data.item.description)
     const budget = $('.compose-budget')
@@ -181,7 +217,7 @@
       const total = selected.reduce((sum, file) => sum + file.length, description + bytes(field.value.trim()))
       const empty = selected.some(({ entry }) => entry.selected?.length === 0)
       const near = total >= 28 * 1024
-      let message = '上限 32 KiB，预览时另计变量展开、转义和附加字段'
+      let message = '上限 32 KiB，以预览为准'
       if (selected.length > 20) message = '最多带入 20 篇，请取消部分正文'
       else if (empty) message = '每篇已勾选文档请至少选择一节，或取消带入该文档'
       else if (description > byteLimit) message = '原始描述超出 32 KiB，请在飞书精简后刷新'
@@ -197,7 +233,6 @@
       budget.classList.toggle('err', blocked)
       return blocked
     }
-    const workspaceId = chosen.workspaceId ?? (targets.verifyBinding ? '' : data.saved?.workspaceId ?? targets.currentId)
     const refresh = setupWorkspace(ctx, workspaceId, overLimit)
     field.addEventListener('input', refresh)
     for (const file of files) {
@@ -230,12 +265,21 @@
       }
     }
 
-    function switchMode(key) {
+    /** 首次选目标时保留预先填写的指令，此后按工作区和模板分别恢复草稿。 */
+    function switchMode(key, target = state.workspaceId) {
       const previous = field.dataset.mode
-      if (previous === key) return
-      if (previous) values.set(previous, field.value)
+      if (previous === key && target === state.workspaceId) return
+      if (previous) state.values.set(previous, field.value)
+      if (target !== state.workspaceId) {
+        if (state.workspaceId) {
+          state.byWorkspace.set(state.workspaceId, state.values)
+          state.values = state.byWorkspace.get(target) ?? new Map()
+        }
+        state.workspaceId = target
+      }
       field.dataset.mode = key
-      field.value = values.get(key) ?? (key === 'personal' ? custom : templates[key][1])
+      $('#build-note').hidden = key !== 'build'
+      field.value = state.values.get(key) ?? templates[key].instruction ?? custom
       field.placeholder =
         key === 'personal'
           ? '可在这里填写本次指令。如需长期使用，请在「个人模板」中保存。'
@@ -245,6 +289,9 @@
       refresh()
     }
     for (const b of buttons) b.onclick = () => switchMode(b.dataset.mode)
+    $('#ws').addEventListener('change', ({ target }) => {
+      if (target.value) switchMode(field.dataset.mode, target.value)
+    })
     switchMode(mode)
   }
 
@@ -351,7 +398,7 @@
     }
     return `<div>
       <div class="compose-heading">传出范围<span class="compose-included hint">${rows.length} 篇文档正文</span></div>
-      ${editable ? '' : scopeWarning}
+      ${scopeWarning}
       <p class="compose-fields hint">包含本次指令、工作项编号、标题、链接、项目、类型、状态和节点。${rows.length ? '勾选的文档会附上标题、链接、版本和正文。' : ''}</p>
       <ul class="compose-files">
         ${editable ? '' : `<li>${icon('task', 16)}<span class="grow"><code>#${esc(item.id)}</code> ${esc(item.title || '未命名工作项')}</span></li>`}
@@ -367,7 +414,7 @@
     const state = drafts.get($('#instruction'))
     const length = bytes(prompt)
     modal(
-      '确认派发',
+      '确认派发 · ' + templates[ctx.mode].title,
       `<div class="compose">
         <div class="compose-route">
           <div>
@@ -409,5 +456,6 @@
     trackExpiry(expires ?? (demo ? Date.now() + 120_000 : 0))
   }
 
-  window.DeskCompose = { choose, config, preferences, review }
+  const taskName = (mode) => Object.hasOwn(templates, mode) ? templates[mode].title : ''
+  window.DeskCompose = { choose, config, preferences, review, taskName }
 })()

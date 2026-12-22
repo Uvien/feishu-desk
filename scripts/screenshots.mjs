@@ -45,6 +45,12 @@ try {
   await page.click('[data-weekly="generate"]')
   await page.waitForFunction(() => document.querySelector('[data-weekly="draft"]').value.includes('已核对列表'))
   await capture('weekly', '[data-weekly="draft"]')
+  await page.click('#desk-tabs [data-wb="page:overview"]')
+  await page.click('.td-filter[data-wb="group:bug"]')
+  await page.locator('.row').filter({ hasText: '导出文件' }).click()
+  await page.click('[data-do="configure"]')
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await capture('dispatch', '[data-mode="bug"][aria-pressed="true"]')
   assert.deepEqual(errors, [])
   for (const [name, png] of shots) {
     await writeFile(new URL('../assets/' + name + '.png', import.meta.url), png)

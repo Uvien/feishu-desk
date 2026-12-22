@@ -30,7 +30,7 @@
 
   /** 排序只作用于展示项，打开和星标仍指向同一条飞书节点。 */
   function prioritize({ list, day, pinned, developing, latest }) {
-    const { dayNumber } = window.DeskPlanner
+    const { dayNumber, isBug } = window.DeskPlanner
     const tasks = list.map((item, index) => {
       const due = dayNumber(item.due)
       const start = dayNumber(item.start)
@@ -45,7 +45,7 @@
       else group = 'none'
       return {
         item, index, group, date, time, due,
-        star: pinned(item), doing: developing(item), record: latest(item),
+        bug: isBug(item.type), star: pinned(item), doing: developing(item), record: latest(item),
       }
     })
     const order = ['today', 'late', 'active', 'due', 'upcoming', 'started', 'none']
@@ -62,12 +62,14 @@
       list, total, sync, error, records, problem, loading, day,
       icon, esc, button, badge, openButton, stage,
     } = ctx
-    const { plan, dayNumber, dayParts, isBug } = window.DeskPlanner
+    const { plan, dayNumber, dayParts } = window.DeskPlanner
     const today = dayParts(day)
     const tasks = prioritize(ctx)
     const week = plan(list, { period: 'week', today: day })
     const counts = {
       ...week.counts,
+      // 周历的分类数只覆盖本周，首页快捷入口统计全部已加载待办。
+      bug: tasks.filter((t) => t.bug).length,
       doing: tasks.filter((t) => t.doing).length,
       star: tasks.filter((t) => t.star).length,
     }
@@ -116,7 +118,7 @@
         const offset = focus ? 0 : 1
         const items = tasks.slice(offset, offset + 2).map((t) =>
           button('item:' + t.index,
-            icon(isBug(t.item.type) ? 'bug' : 'task', 15) +
+            icon(t.bug ? 'bug' : 'task', 15) +
             `<span class="ellipsis">${esc(titleOf(t.item))}</span><small>${schedule(t)}</small>`,
             'td-slip'),
         ).join('')
@@ -165,7 +167,7 @@
         const project = esc(task.item.projectName || '飞书项目')
         detail = [task.date != null && schedule(task, true), project, stage(task.item.node || task.item.status)]
           .filter(Boolean).join(' · ')
-        const type = isBug(task.item.type) ? 'bug' : 'task'
+        const type = task.bug ? 'bug' : 'task'
         actions = button('item:' + task.index, icon(type, 16) + '查看工作项', 'primary') +
           (task.record ? info(task.record, badge(task.record) + '查看会话 ' + icon('arrow', 15), 'td-link') : pin(task, true))
       }
@@ -181,24 +183,22 @@
       </article>`
     }
 
-    /** 保留今日入口，其余位置优先给有结果的筛选。 */
+    /** 前三项固定，另外三个位置按优先级显示有结果的筛选。 */
     function filters() {
-      const groups = [
-        ['all', '全部待办'], ['today', '今日到期'], ['late', '已逾期'],
-        ['doing', '开发中'], ['star', '星标'], ['week', '本周排期'],
-        ['next', '下周排期'], ['none', '未排期'],
-      ]
-      return groups.filter(([k]) => k === 'all' || k === 'today' || counts[k])
-        .slice(0, 5).map(([k, label]) => {
-          const count = counts[k] || (!error && !sync && list.length ? 0 : '')
-          return button('group:' + k,
-            label + (count === '' ? '' : `<b>${count}</b>`), 'td-filter')
-        }).join('')
+      const fixed = [['all', '全部待办'], ['bug', 'Bug'], ['today', '今日到期']]
+      const extra = [
+        ['late', '已逾期'], ['doing', '开发中'], ['star', '星标'],
+        ['week', '本周排期'], ['next', '下周排期'], ['none', '未排期'],
+      ].filter(([k]) => counts[k]).slice(0, 3)
+      return [...fixed, ...extra].map(([k, label]) => {
+        const count = counts[k] || (!error && !sync && list.length ? 0 : '')
+        const glyph = k === 'bug' ? icon('bug', 15) : ''
+        return button('group:' + k, glyph + label + (count === '' ? '' : `<b>${count}</b>`), 'td-filter')
+      }).join('')
     }
 
     function row(t) {
-      const { item, record } = t
-      const bug = isBug(item.type)
+      const { item, record, bug } = t
       const project = item.projectName || '飞书项目'
       const main = `<span class="td-type${bug ? ' td-bug' : ''}">${icon(bug ? 'bug' : 'task', 17)}</span>
         <span class="grow"><strong>${esc(titleOf(item))}</strong>
@@ -221,7 +221,7 @@
         return `<section class="td-panel">
           <div class="td-heading"><h3>近期到期</h3>${icon('calendar', 17)}</div>
           ${soon.map((t) => button('item:' + t.index,
-            `<span class="td-type">${icon(isBug(t.item.type) ? 'bug' : 'task', 16)}</span>
+            `<span class="td-type">${icon(t.bug ? 'bug' : 'task', 16)}</span>
             <span class="grow"><strong class="ellipsis">${esc(titleOf(t.item))}</strong>
               <span class="td-meta">${schedule(t)}<span class="td-id">#${esc(t.item.id)}</span></span>
             </span>${icon('arrow', 14)}`, 'td-recent')).join('')}

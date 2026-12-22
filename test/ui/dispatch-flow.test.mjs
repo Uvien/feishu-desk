@@ -357,3 +357,36 @@ test('详情返回最近会话，终端关闭时只打开工作区，不再派�
   assert.equal(state.launches.length, 1)
   assert.ok(await page.locator('[data-select="0"]').isChecked())
 })
+
+for (const [mode, name] of [['analysis', '需求分析'], ['bug', 'Bug 定位']]) {
+  test(name + '结束后可以新建开发任务，预览前不启动、不复制旧指令', async t => {
+    const { page, state, api, click, sendOnce } = await configure(t)
+    await page.click(`[data-mode="${mode}"]`)
+    await page.fill('#instruction', '这是上一轮的指令')
+    assert.ok((await sendOnce()).ok)
+    const [record] = await api.activity()
+    assert.equal(record.mode, mode)
+    const start = page.locator('[data-do="startBuild"]')
+    await start.waitFor()
+    assert.ok((await page.innerText('.workspace-session-title')).includes(name))
+    // 没有关联时切到其他工作区，不得把新任务默认发往刚获得焦点的目标。
+    if (mode === 'bug') state.currentId = 'other'
+    await start.click()
+    assert.equal(await page.getAttribute('#instruction', 'data-mode'), 'build')
+    assert.ok(await page.isVisible('#build-note'))
+    assert.equal(await page.inputValue('#ws'), mode === 'bug' ? '' : 'w')
+    if (mode === 'bug') await page.selectOption('#ws', 'w')
+    await click('review')
+    const prompt = await page.textContent('.prompt')
+    assert.match(prompt, /完成开发/)
+    assert.match(prompt, /示例正文/)
+    assert.doesNotMatch(prompt, /这是上一轮的指令/)
+    assert.equal(state.launches.length, 1)
+    assert.deepEqual(state.navigation, [])
+    await click('send')
+    await page.locator('#drawer').waitFor({ state: 'hidden' })
+    assert.equal(state.launches.length, 2)
+    assert.equal((await api.activity())[0].mode, 'build')
+    await start.waitFor({ state: 'hidden' })
+  })
+}

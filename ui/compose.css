@@ -117,32 +117,55 @@
   color: var(--accent);
   overflow-wrap: anywhere;
 }
-.compose-modes,
-.compose-vars {
+.compose-main {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.compose-main button {
+  display: block;
+  text-align: left;
+  padding: 10px 13px;
+  border: 1px solid var(--line);
+}
+.compose-main button span,
+.compose-other {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.compose-main button span {
+  font-weight: 600;
+  font-size: 14px;
+}
+.compose-main button small {
+  display: block;
+  margin-top: 4px;
+}
+.compose-main button[aria-pressed='false'] svg:first-child {
+  color: var(--muted);
+}
+.compose-main [data-mode='bug'][aria-pressed='false'] svg:first-child {
+  color: var(--red);
+}
+.compose-main svg:last-child {
+  margin-left: auto;
+}
+.compose-other button {
+  font-size: 12px;
+  color: var(--muted);
+  padding: 4px 7px;
   gap: 3px;
 }
-.compose-modes {
-  padding: 4px;
-  border-radius: var(--radius);
-  background: var(--soft);
-}
-.compose-modes button {
-  min-height: 34px;
-  gap: 5px;
-  padding: 5px 2px;
-  color: var(--muted);
-  font-weight: 500;
-  border: 1px solid transparent;
-}
 .compose-modes button[aria-pressed='true'] {
-  background: var(--bg);
-  border-color: color-mix(in srgb, var(--accent) 28%, var(--line));
+  background: var(--wash);
+  border-color: var(--accent);
   color: var(--accent);
-  font-weight: 600;
 }
-.compose-modes button[aria-pressed='false'] svg,
+.compose-main button[aria-pressed='true'] small {
+  color: inherit;
+}
+.compose-modes button[aria-pressed='false'] svg:last-child,
 .compose-preview[open] .compose-expand,
 .compose-preview:not([open]) .compose-collapse {
   display: none;
@@ -177,6 +200,7 @@
   margin-top: 2px;
 }
 .compose-vars {
+  display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
@@ -331,6 +355,24 @@
   }
 }
 @container compose (max-width: 470px) {
+  .compose-main {
+    gap: 4px;
+  }
+  .compose-main button {
+    padding: 10px 2px;
+  }
+  .compose-main button span {
+    justify-content: center;
+    font-size: 13px;
+    gap: 4px;
+  }
+  .compose-main button small,
+  .compose-main svg:first-child {
+    display: none;
+  }
+  .compose-main svg:last-child {
+    margin: 0;
+  }
   .compose-targets,
   .compose-vars {
     grid-template-columns: minmax(0, 1fr);
@@ -359,8 +401,8 @@
   #drawer[data-kind='choose'] .compose-filter {
     flex: 1 1 145px;
   }
-  .compose-modes {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .compose-editor label .hint {
+    display: none;
   }
   .compose-filter {
     width: 145px;
@@ -371,6 +413,15 @@
   }
 }
 @media (max-width: 465px) {
+  #drawer[data-kind='config'] .compose {
+    gap: 12px;
+  }
+  #drawer[data-kind='config'] .compose-heading {
+    margin-bottom: 5px;
+  }
+  .compose-targets {
+    gap: 8px;
+  }
   #drawer[data-kind='review'] .foot,
   #drawer[data-kind='choose'] .foot {
     flex-wrap: wrap;

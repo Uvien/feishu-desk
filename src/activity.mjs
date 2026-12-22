@@ -5,6 +5,7 @@ const KEY = 'activity:v1'
 const LIMIT = 50
 const MAX_BYTES = 128 * 1024
 const STATES = new Set(['working', 'waiting', 'blocked', 'done'])
+const MODES = new Set(['analysis', 'bug', 'build', 'test', 'personal'])
 const validId = (value) => typeof value === 'string' && value.length <= 1024 && !!value.trim()
 const label = (value) => (typeof value === 'string' ? value.trim().slice(0, 512).toWellFormed() : '')
 
@@ -20,6 +21,8 @@ export function metadata(row) {
     projectName: label(row.projectName),
     title: label(row.title),
     type: label(row.type),
+    // 仅保留内置任务标识，旧记录和未知标识都不推断任务类型。
+    ...(MODES.has(row.mode) ? { mode: row.mode } : {}),
     stage: label(row.stage),
     workspaceId: row.workspaceId,
     workspaceName: label(row.workspaceName),
@@ -96,7 +99,7 @@ export function createActivity(orca) {
   }
 
   /** 仅供 worker 在派发成功、拿到实际终端标识后调用。 */
-  async function record({ item, workspace, agent, terminalId }) {
+  async function record({ item, workspace, agent, terminalId, mode }) {
     const entry = metadata({
       uid: randomUUID(),
       id: Number.isSafeInteger(item?.id) ? String(item.id) : item?.id,
@@ -104,6 +107,7 @@ export function createActivity(orca) {
       projectName: item?.projectName,
       title: item?.title,
       type: item?.type,
+      mode,
       stage: label(item?.status) || item?.node,
       // 终端启动后工作区可能已切分支，历史依据确认时的快照。
       workspaceId: workspace?.id,

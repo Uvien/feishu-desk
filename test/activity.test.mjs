@@ -64,6 +64,17 @@ function denied() {
   throw new Error('不应透传的宿主错误')
 }
 
+test('记录模板类型，旧派发和不认识的模板不补类型或存储任意文本', async () => {
+  const { record, orca, data } = fixture()
+  await record({ ...dispatch, mode: 'bug' })
+  await record({ ...dispatch, terminalId: 't2', mode: '不保存指令正文' })
+  await record({ ...dispatch, terminalId: 't3' })
+  const rows = await createActivity(orca).list()
+  assert.equal(rows.find(r => r.terminalId === 't1').mode, 'bug')
+  assert.equal(rows.filter(r => Object.hasOwn(r, 'mode')).length, 1)
+  assert.doesNotMatch(JSON.stringify(data.get('activity:v1')), /不保存/)
+})
+
 test('只持久化派发元数据，重建后按派发时间倒序，状态来自实时核验', async (t) => {
   const { orca, data, calls, agents, record, list } = fixture()
   let now = 1000

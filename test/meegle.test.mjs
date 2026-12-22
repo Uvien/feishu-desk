@@ -90,6 +90,7 @@ test('详情按字段 key 取值，保留完整 Markdown、裸链接和超链接
     title: '示例需求',
     status: '进行中',
     type: '需求',
+    typeKey: 'story',
     description: markdown,
     url: '',
     node: '评审',

@@ -217,7 +217,7 @@
          (r) => `<article class="wb-panel wb-run">
    <div class="line"><span class="wb-code">${icon('agent', 19)}</span><div class="grow"><strong>${esc(r.agent)}</strong> <small>· ${clock(activityTime(r))}</small></div>${badge(r)}</div>
    <h3>${esc(r.title || '未命名工作项')}</h3>
-   <div class="hint">#${esc(r.id)} · ${esc(r.projectName || '飞书项目')}${r.stage ? ' · 派发时 ' + esc(r.stage) : ''}</div>
+   <div class="hint">${esc(['#' + r.id, r.projectName || '飞书项目', window.DeskCompose.taskName(r.mode), r.stage && '派发时 ' + r.stage].filter(Boolean).join(' · '))}</div>
    <div class="wb-location">${icon('route', 15)}<span>${esc(r.workspaceName || '原工作区')}${r.branch ? ' / ' + esc(r.branch) : ''}</span></div>
    <div class="line wb-runbar">${button('task:' + r.uid, '查看工作项', 'smallbtn')}<div class="grow"></div>${openButton(r)}</div>
    </article>`,
@@ -290,7 +290,7 @@
       modal(
         '最近开发',
         `<div class="wb-info"><h3>${esc(r.title)}</h3>
-  <p class="hint">#${esc(r.id)} · ${esc(r.projectName)} · ${esc(r.agent)}</p>
+  <p class="hint">${esc(['#' + r.id, r.projectName, window.DeskCompose.taskName(r.mode), r.agent].filter(Boolean).join(' · '))}</p>
   <div class="wb-location">${icon('route')}${esc(r.workspaceName || '原工作区')} ${esc(r.branch)}</div>
   ${badge(r)}<p class="hint">派发于 ${clock(r.at)}。只定位原工作区和仍存在的终端，不会再启动一个 Agent。</p></div>`,
         button('task:' + r.uid, '查看工作项', 'secondary') + '<div class="grow"></div>' + openButton(r),
