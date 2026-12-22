@@ -38,6 +38,7 @@
     back: 'm14 6-6 6 6 6',
     task: 'm12 3 9 9-9 9-9-9zM9 12l2 2 4-4',
     bug: 'M8 7h8l2 3v6a6 6 0 0 1-12 0v-6zM8 7l-2-3m10 3 2-3M3 10h3m12 0h3M3 15h3m12 0h3m-9-2v8',
+    code: 'm7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16',
     file: 'M5 3h9l5 5v13H5zM14 3v6h5M8 13h8M8 17h5',
     workspace: 'M3 6h7l2 2h9v12H3zM3 11h18',
     open: 'M14 4h6v6M20 4 10 14m0-9H4v15h15v-6',
@@ -79,28 +80,13 @@
     clock = 0,
     loading = false
   let timer,
-    mode = 'analysis',
+    mode,
     custom = '',
     targets,
     chosen = {},
-    draft = '',
+    draft,
     ticket,
     issuing = false
-  const templates = {
-    analysis: [
-      '需求分析',
-      '阅读需求和已选文档，结合当前仓库列出影响范围、验收条件和待确认问题。只做分析，不修改文件。',
-    ],
-    build: [
-      '开发实现',
-      '遵循仓库规范，按已确认的需求完成实现和验证。如果缺少关键规则，先提问。不要自行提交或推送。',
-    ],
-    test: [
-      '测试用例',
-      '按正常流程、边界条件和回归风险整理可执行的测试用例，列出前置条件与预期结果。不要改动文件。',
-    ],
-    personal: ['个人模板', ''],
-  }
   async function rpc(name, input = {}) {
     if (demo) return window.offlineDesk.request(name, input)
     let reply
@@ -152,7 +138,7 @@
       `<div class="keys">${rows.map(([k, v]) => `<div><kbd>${k}</kbd>${v}</div>`).join('')}</div>
  <p class="hint">快捷键在需求台有焦点时生效。窄侧栏可用左上角返回，宽屏可同时查看待办和需求。</p><p class="hint">在右侧栏点击「打开主标签」可使用宽屏视图。首次打开时 Orca 可能显示单独的启动文件夹。星标仅保存在本机。</p><p class="hint">Bug 与星标可以叠加时间筛选。今日到期看截止日期，本周任务包含周一到周日间有排期的待办，选中日期可进一步查看。点击已选条件取消，点击全部清除快捷筛选。</p>`,
       '',
-      '飞书需求台   /   0.9.2   ·   Uvien',
+      '飞书需求台   /   0.10.0   ·   Uvien',
       'help',
     )
   }
@@ -201,6 +187,11 @@
     const label = typeLabel(type)
     const bug = label === '缺陷'
     return `<span class="kind ${bug ? 'issue' : ''}">${icon(bug ? 'bug' : 'task', size)}${esc(label)}</span>`
+  }
+  /** 按团队配置匹配类型标识，同时兼容只有显示名的详情。 */
+  function detailType() {
+    const { type, typeKey } = data.item
+    return [typeKey, selected?.type, type].find(isBug) || type || typeKey || selected?.type
   }
   function dayLabel(n, full = false) {
     const { year, month, date } = dayParts(n)
@@ -340,7 +331,7 @@
       : scope === 'star'
         ? '点击待办右侧的星标，方便下次查找。'
         : scope === 'bug'
-          ? '这里只显示我的待办中标记为缺陷的工作项。'
+          ? '按工作项类型识别缺陷。团队使用其他类型时，可在「环境检查 → 流程分类」中补充。'
           : period === 'week' || period === 'next'
             ? '本周或下周有交集的排期会显示在对应日期。'
             : '可以更换日期、关键词或清除筛选。'
@@ -574,7 +565,7 @@
  <div class="vr"></div>${next}</div>
  <div class="outside line" id="outside" hidden>当前工作项不在筛选结果中<div class="grow"></div><button class="smallbtn" data-do="reset">清除筛选</button></div>
  <div class="subject">
-  <div class="line subject-meta">${typeBadge(i.type, 16)}${stage(i.status || i.node)}</div>
+  <div class="line subject-meta">${typeBadge(detailType(), 16)}${stage(i.status || i.node)}</div>
   <h2>${esc(i.title || '未命名工作项')}</h2>
   <div class="properties">
   ${i.node && i.node !== i.status ? '<div><small>当前节点</small><span>' + esc(i.node) + '</span></div>' : ''}
@@ -582,7 +573,7 @@
   ${dayNumber(i.due) != null ? '<div><small>截止日期</small>' + deadline(i.due) + '</div>' : ''}
   </div>
  </div>
- <div class="block intro"><div class="line"><h3>需求描述</h3></div>
+ <div class="block intro"><div class="line"><h3>工作项描述</h3></div>
  <div id="desc" class="desc">${description ? reader.markup(description) : '<p class="hint">此工作项未填写描述</p>'}</div>
  <button class="smallbtn" data-do="expand" hidden aria-expanded="false" id="expand">展开全文 ${icon('down', 14)}</button></div>
  <div class="block docs-block"><div class="line group-title"><h3>关联文档 <small>${docs.length}</small></h3><div class="grow"></div><button class="smallbtn" id="selection" data-do="select-all"></button></div>
@@ -616,38 +607,54 @@
           ? `<button class="secondary" data-do="openWorkspace">${icon('open', 14)}打开工作区</button>`
           : '<button class="secondary" data-do="choose">选择工作区</button>'}
       </div>
-      <div id="wsSession" class="workspace-line" hidden></div>
+      <div id="wsSession" class="workspace-line workspace-session" hidden></div>
       <p class="hint caution" id="wsMessage" role="status"></p>
     </div>`
     renderSession()
   }
 
-  /** 最近开发已按最近活动排序，跳过未核验的终端和其他关联工作区。 */
+  /** 优先展示可返回的会话，无法核验时仅展示同一工作项和目标的记录。 */
   function latestSession() {
-    return workbench.records().find(
+    const binding = data.saved
+    const records = workbench.records().filter(
       (r) =>
         key(r) === key(data.item) &&
-        (!data.saved || r.workspaceId === data.saved.workspaceId) &&
-        r.available === true && r.uid && r.state && r.state !== 'unknown',
+        (!binding || (r.workspaceId === binding.workspaceId &&
+          (r.branch || '') === (binding.branch || ''))),
     )
+    return records.find(canReturn) ?? records[0]
   }
 
+  const canReturn = (row) => row.available === true && row.uid && row.state && row.state !== 'unknown'
+  const canStartBuild = (row) => row.state === 'done' && ['analysis', 'bug'].includes(row.mode)
+
+  /** 只更新会话状态时保留按钮焦点和请求中的禁用状态。 */
   function renderSession() {
     const host = $('wsSession')
-    if (!host) return
+    if (!host || !data) return
     const row = latestSession()
     host.hidden = !row
-    if (!row) return host.replaceChildren()
+    if (!row) {
+      delete host.dataset.session
+      return host.replaceChildren()
+    }
     const where = [row.workspaceName || row.workspaceId, row.branch].filter(Boolean).join(' / ')
-    // 只更新状态时保留按钮焦点和请求中的禁用状态。
-    if (host.querySelector('button')?.dataset.uid !== row.uid) {
+    const title = [compose.taskName(row.mode) || '最近会话', row.agent].join(' · ')
+    const session = JSON.stringify([row.uid, canReturn(row), canStartBuild(row)])
+    if (host.dataset.session !== session) {
+      host.dataset.session = session
       host.innerHTML = `<span class="workspace-glyph">${icon('agent', 18)}</span>
         <div class="grow"></div>
-        <button class="secondary" data-do="returnSession" data-uid="${esc(row.uid)}">${icon('back', 14)}返回会话</button>`
+        ${canReturn(row) ? `<div class="workspace-actions">
+          <button class="secondary" data-do="returnSession" data-uid="${esc(row.uid)}">${icon('back', 14)}返回会话</button>
+          ${canStartBuild(row) ? `<button class="smallbtn" data-do="startBuild" data-uid="${esc(row.uid)}">${icon('code', 15)}新建开发任务</button>` : ''}
+        </div>` : ''}`
     }
     host.querySelector('.grow').innerHTML = `
-      <div class="workspace-session-title"><strong>最近会话 · ${esc(row.agent)}</strong>${workbench.badge(row)}</div>
-      <div class="hint">${esc(where)}</div>`
+      <div class="workspace-session-title"><strong>${esc(title)}</strong>${workbench.badge(row)}</div>
+      <div class="hint">${esc(where)}${canReturn(row) ? '' : ' · 无法核验原会话，请到「最近开发」查看。'}</div>`
+    const start = host.querySelector('[data-do="startBuild"]')
+    if (start && !start.hasAttribute('aria-busy')) start.disabled = docs.some((d) => d.loading)
   }
 
   function measureDescription() {
@@ -657,6 +664,7 @@
   function renderDocs() {
     const included = docs.filter((d) => d.checked).length
     const waiting = docs.some((d) => d.loading)
+    renderSession()
     const bytes = new TextEncoder().encode(
       docs
         .filter((d) => d.checked)
@@ -757,8 +765,32 @@
     await Promise.all([fetchNext(), fetchNext()])
   }
   function context() {
-    return { modal, esc, icon, option, templates, mode, draft, custom, targets, chosen, data, docs, demo, renderDocs }
+    return { modal, esc, icon, option, mode, draft, custom, targets, chosen, data, docs, demo, renderDocs }
   }
+
+  /** 新任务复用当前工作项的勾选范围，既不读取旧对话，也不直接启动 Agent。 */
+  async function configureAgent(button, previous) {
+    const session = data
+    const request = ++activeRequest
+    const reply = await Promise.all([rpc('targets', { token: session.token }), rpc('template')])
+    if (request !== activeRequest || data !== session || drawer.open || !button.isConnected) return
+    if (docs.some((d) => d.loading)) return notice('文档还在读取，请稍后再试。')
+    ;[targets, custom] = reply
+    chosen = {}
+    if (previous) {
+      chosen.agent = previous.agent
+      // 无关联时当前聚焦的工作区可能已经切换，不能把新任务默认发往别处。
+      const current = targets.workspaces.find((w) => w.id === targets.currentId)
+      if (!data.saved && (current?.id !== previous.workspaceId || (current.branch || '') !== previous.branch)) {
+        chosen.workspaceId = ''
+      }
+    }
+    ticket = null
+    mode = previous ? 'build' : isBug(detailType()) ? 'bug' : 'analysis'
+    draft = null
+    compose.config(context())
+  }
+
   function goBack() {
     activeRequest++
     document.body.classList.remove('reading')
@@ -916,9 +948,15 @@
         }
         return
       }
+      case 'startBuild':
       case 'returnSession': {
         const record = latestSession()
-        if (!record || record.uid !== b.dataset.uid) return notice('会话已变化，请重新核对。')
+        if (!record || record.uid !== b.dataset.uid || !canReturn(record))
+          return notice('会话已变化，请重新核对。')
+        if (action === 'startBuild') {
+          if (!canStartBuild(record)) return notice('任务状态已变化，请刷新后再试。')
+          return configureAgent(b, record)
+        }
         const result = await rpc('openSession', { token: data.token, uid: record.uid })
         if (data !== session) return
         if (typeof result?.focused !== 'boolean') return notice('无法确认会话是否已聚焦，请在工作区内核对。')
@@ -934,16 +972,8 @@
         targets = choices
         return compose.choose(context())
       }
-      case 'configure': {
-        const token = ++activeRequest
-        const reply = await Promise.all([rpc('targets', { token: data.token }), rpc('template')])
-        if (token !== activeRequest || data !== session || drawer.open || !b.isConnected) return
-        ;[targets, custom] = reply
-        chosen = {}
-        mode = 'analysis'
-        draft = templates[mode][1]
-        return compose.config(context())
-      }
+      case 'configure':
+        return configureAgent(b)
       case 'bind':
       case 'unbind': {
         const workspaceId = action === 'unbind' ? '' : $('ws').value
@@ -979,7 +1009,7 @@
         let r
         try {
           r = await rpc('prepare', {
-            ...chosen, token: data.token, targetVersion: targets.targetVersion, indices, instruction: draft,
+            ...chosen, token: data.token, targetVersion: targets.targetVersion, indices, instruction: draft, mode,
           })
           if (r.workspaceChanged && b.isConnected && drawer.open && data === session) {
             const refreshed = await rpc('targets', { token: data.token })
@@ -1256,7 +1286,7 @@
             renderList()
             // 只更新类型，保留已展开的描述、文档勾选和阅读位置。
             const badge = $('detail').querySelector('.subject-meta .kind')
-            if (data && badge) badge.outerHTML = typeBadge(data.item.type, 16)
+            if (data && badge) badge.outerHTML = typeBadge(detailType(), 16)
             workbench.render()
           } catch (err) {
             if (save.isConnected && drawer.open) notice(err.message)
@@ -1276,8 +1306,8 @@
     filter: (k) => {
       reset()
       if (k === 'doing') doing = true
-      else if (k === 'star') scope = 'star'
-      else if (k !== 'all') period = k
+      else if (Object.hasOwn(scopes, k)) scope = k
+      else if (Object.hasOwn(periods, k)) period = k
       applyFilters()
       goBack()
     },

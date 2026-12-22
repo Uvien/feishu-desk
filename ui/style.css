@@ -1070,6 +1070,12 @@ h2 {
 .workspace-block {
   container: workspace / inline-size;
 }
+.workspace-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
 .workspace-line {
   padding: 13px 15px;
   gap: 12px;
@@ -1111,7 +1117,10 @@ h2 {
   min-width: 110px;
   font-size: 12px;
 }
-@container workspace (max-width: 400px) {
+.workspace-actions .smallbtn {
+  min-width: 0;
+}
+@container workspace (max-width: 440px) {
   .workspace-line {
     flex-direction: column;
     align-items: stretch;
@@ -1121,6 +1130,18 @@ h2 {
   }
   .workspace-line button {
     min-height: 34px;
+  }
+  .workspace-actions {
+    justify-content: space-between;
+  }
+  .workspace-actions .secondary {
+    flex: 1;
+  }
+  .workspace-session .workspace-actions button {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding-inline: 6px;
+    gap: 4px;
   }
 }
 #bottom:not(:empty) {

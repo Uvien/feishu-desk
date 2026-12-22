@@ -5,8 +5,8 @@
   "author": {
     "name": "Uvien"
   },
-  "version": "0.9.2",
-  "description": "在飞书需求与本机工作区间双向查找，按章节选取云文档、派发 Agent 任务并整理每周总结。",
+  "version": "0.10.0",
+  "description": "在 Orca 查看飞书待办和 Bug、选读关联文档，回到本机工作区或交给 Agent 分析需求、定位问题和开发。",
   "execution": "trusted-worker",
   "pluginApi": 1,
   "engines": {
@@ -68,6 +68,11 @@
       "path": "assets/overview.png",
       "alt": "示例项目的今日待办和开发动态",
       "caption": "今日待办和本机开发动态"
+    },
+    {
+      "path": "assets/dispatch.png",
+      "alt": "需求分析、Bug 定位与开发实现的任务选择窗口",
+      "caption": "按工作项类型预选分析或定位，确认后再派发"
     },
     {
       "path": "assets/column.png",

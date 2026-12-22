@@ -324,6 +324,9 @@
 .td-filter b {
   font: 500 12px var(--mono);
 }
+.td-filter[data-wb='group:bug'] svg {
+  color: var(--red);
+}
 .td-filter:first-child,
 .td-filter:not(:disabled):hover {
   color: var(--accent);
@@ -652,6 +655,15 @@
   .td-date {
     grid-column: 2 / -1;
     grid-row: 2;
+  }
+}
+@container td-board (max-width: 460px) {
+  .wb-summary.td-filters {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    column-gap: 0;
+    justify-items: center;
+    padding-inline: 6px;
   }
 }
 @container td-board (max-width: 390px) {
