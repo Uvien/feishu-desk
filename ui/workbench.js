@@ -16,7 +16,7 @@
     ['weekly', '每周总结', 'report'],
   ]
   const key = (t) => t.projectKey + ':' + t.id
-  const needs = (r) => ['waiting', 'blocked'].includes(r.state)
+  const { needs } = window.DeskOverview
   const clock = (stamp) =>
     new Date(stamp).toLocaleString('zh-CN', {
       month: 'numeric',
@@ -26,18 +26,6 @@
       hour12: false,
     })
   const activityTime = (r) => Math.max(r.at, r.stateAt || 0)
-  const { dayNumber } = window.DeskPlanner
-
-  /** 首页计数和待办筛选共用同一规则，待开发、研发验收等节点不计入。 */
-  function developing(item) {
-    if (item.agentState === 'working') return true
-    return [item.node, item.status].some((name) => {
-      const stage = String(name || '').trim()
-      if (window.DeskPlanner.isDeveloping(stage)) return true
-      if (/待|未开始|已完成|结束|验收|评审|回归|测试|取消|暂停|阻塞/.test(stage)) return false
-      return /(?:开发|研发)(?:中|阶段)|实现中|(?:端|侧|程序)(?:开发|研发)$|^(?:研发|开发)$/.test(stage)
-    })
-  }
   function mount({
     esc,
     icon,
@@ -49,7 +37,7 @@
     open,
     filter,
     onPage,
-    views, stage, deadline, pin, loadMore, createView, reloadTasks, loadRules,
+    views, stage, deadline, pin, loadMore, reloadTasks, loadRules,
     pinned,
     demo,
   }) {
@@ -67,7 +55,6 @@
       version = 0,
       timer
     const host = $('history'),
-      home = $('overview'),
       tabs = $('desk-tabs')
     const button = (cmd, label, cls = '', other = '') =>
       `<button class="${cls}" data-wb="${esc(cmd)}" ${other}>${label}</button>`
@@ -106,11 +93,13 @@
       tabs.dataset.active = page
       tabs.dataset.n = signature
     }
-    function today(){
-      const {total,loading:sync,error}=meta()
-      home.innerHTML=window.DeskToday.render({list:rows(),total,sync,error,records,problem,loading,
-        latest,pinned,icon,esc,button,badge,openButton,day:dayNumber(new Date()),developing,stage})
-    }
+    const today = window.DeskTodayController.mount({
+      icon, esc, button, badge, openButton, stage,
+      snapshot: () => ({
+        list: rows(), ...meta(), records, latest, pinned,
+        activityError: problem, activityLoading: loading,
+      }),
+    })
     function collection(){
       const view=views.active()
       if(!view)return
@@ -228,7 +217,7 @@
     }
     function render() {
       nav()
-      if (page === 'overview') today()
+      if (page === 'overview') today.refresh()
       if(page==='collection')collection()
       if (page === 'agents' || page === 'history') history()
       if (page === 'weekly') weekly.refresh()
@@ -364,9 +353,8 @@
         if (cmd === 'task' && r) {
           if (dialogOpen()) $('drawer').close()
           navigate('inbox')
-          open(rows().find((t) => key(t) === key(r)) || r)
+          open({ projectKey: r.projectKey, id: r.id })
         }
-        if (cmd === 'new') createView()
         if (cmd === 'diagnostics') await diagnose()
         if (cmd === 'refresh') await (page === 'history' ? sync() : refresh())
         if (cmd === 'openRecovery' || cmd === 'resolveRecovery' || cmd === 'confirmRecovery')
@@ -425,5 +413,5 @@
        else notice('这条记录已失效，请刷新。')
     }}
   }
-  window.DeskBench = { mount, developing }
+  window.DeskBench = { mount }
 })()

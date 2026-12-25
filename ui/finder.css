@@ -164,3 +164,20 @@
     padding-block: 6px;
   }
 }
+#finder-handoff {
+  flex: none;
+  font-size: 13px;
+  padding: 6px 10px;
+}
+#finder-handoff kbd {
+  background: transparent;
+  color: inherit;
+  border-color: #ffffff52;
+  white-space: nowrap;
+  font: 11px var(--mono);
+}
+@media (max-width: 345px) {
+  #finder-handoff kbd {
+    display: none;
+  }
+}

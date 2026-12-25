@@ -133,8 +133,8 @@
     /** 第二次点击再保存文件，保留桌面端所需的用户手势。 */
     function transfer() {
       modal('迁移本机数据',
-        '<p>仅使用本人从旧版导出的文件。导出包含模板、标题、工作区及分支等个人信息，请妥善保管。</p>' +
-        '<p class="hint">导入按类别跳过已有数据，工作区关联按工作项判断。导入前请关闭其他需求台面板并保存周报草稿。</p>' +
+        '<p>仅使用本人从需求台导出的文件。导出包含模板、标题、工作区及分支等个人信息，请妥善保管。</p>' +
+        '<p class="hint">导入按类别跳过已有数据，二版备份只补缺失的工作区，旧格式按工作项跳过。导入前请关闭其他需求台面板并保存周报草稿。</p>' +
         '<div class="setup-actions"><button id="prepare-export" class="secondary">预览导出</button>' +
         '<button id="choose-data" class="secondary">选择文件</button></div>' +
         '<input type="file" accept=".json" id="transfer-input" hidden>' +

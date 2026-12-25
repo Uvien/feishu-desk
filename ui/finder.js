@@ -2,7 +2,7 @@
   'use strict'
 
   const pages = [
-    ['overview', '今日工作台', 'today', '首页', '概览'],
+    ['overview', '今日工作台', 'today', '首页', '概览', '快捷交接'],
     ['inbox', '我的待办', 'layers', '全部待办'],
     ['history', '最近开发', 'history', '历史记录', '活动记录'],
     ['agents', 'Agent 会话', 'agent', '智能体'],
@@ -14,9 +14,9 @@
     /^https:\/\/((?:[a-z0-9-]+\.)*(?:feishu\.cn|meegle\.com|larksuite\.com|larkoffice\.com))\/(?:[^/?#\s\\<>"']+\/)+detail\/([1-9]\d*)\/?(?:[?#][^\s\\<>"']*)?$/i
 
   /** 只索引展示字段和别名，回调保留原对象或标识，DOM 里只放本轮结果的序号。 */
-  function entry(glyph, title, details, run, aliases = []) {
+  function entry(glyph, title, details, run, aliases = [], handoff) {
     const fields = [title, ...details, ...aliases].filter(Boolean)
-    return { glyph, title, details: details.filter(Boolean), run, fields, search: fields.join(' ').toLowerCase() }
+    return { glyph, title, details: details.filter(Boolean), run, handoff, fields, search: fields.join(' ').toLowerCase() }
   }
 
   /** 在原文上分段，逐段转义，避免匹配到 HTML 实体或标签。 */
@@ -41,18 +41,43 @@
     return [...parts].join(' · ')
   }
 
-  function open({
-    modal, esc, icon, items = [], records = [], views = [], navigate, openItem, openLink, openView, openRecord,
-  }) {
-    const todos = items.map((item) => {
-      const bug = window.DeskPlanner?.isBug(item.type) ?? /bug|缺陷/i.test(item.type)
-      return entry(
-        bug ? 'bug' : 'task', item.title || '未命名工作项',
-        ['#' + item.id, item.projectName || item.projectKey, item.node || item.status],
-        () => openItem(item),
-        [item.type, bug && '缺陷', bug && 'Bug', item.status],
-      )
+  /** 首页和全局查找共用工作项可检索字段，禁止把文档正文加入索引。 */
+  function workItem(item) {
+    const bug = window.DeskPlanner?.isBug(item.type) ?? /bug|缺陷/i.test(item.type)
+    return entry(
+      bug ? 'bug' : 'task', item.title || '未命名工作项',
+      ['#' + item.id, item.projectName || item.projectKey, item.node || item.status],
+      undefined,
+      [item.type, bug && '缺陷', bug && 'Bug', item.status],
+    )
+  }
+
+  /** 精确单号排在部分匹配前，重号保留列表顺序，让用户按项目和节点选择。 */
+  function matches(entries, words, number) {
+    const hits = entries.filter(row => words.every(word => row.search.includes(word)))
+    if (number) {
+      const exact = row => row.details[0] === '#' + number
+      hits.sort((a, b) => Number(exact(b)) - Number(exact(a)))
+    }
+    return hits
+  }
+
+  function findTasks(tasks, query) {
+    const words = query.toLowerCase().split(/\s+/)
+    const number = /^#?(\d+)$/.exec(query)?.[1]
+    const entries = tasks.map(task => {
+      const { search, details } = workItem(task.item)
+      return { task, search, details }
     })
+    return matches(entries, words, number).map(hit => hit.task)
+  }
+
+  function open({
+    modal, esc, icon, items = [], records = [], views = [], navigate, openItem, openLink, openView, openRecord, quickHandoff,
+  }) {
+    const todos = items.map(item => ({
+      ...workItem(item), run: () => openItem(item), handoff: () => quickHandoff(item),
+    }))
     const activity = records.map((record) => entry(
       'route', record.title || '未命名工作项',
       [
@@ -78,7 +103,9 @@
       <div id="finder-results" role="listbox" aria-label="查找结果"></div>
       <div class="finder-empty" role="status" hidden></div>`,
       `<span class="grow hint" id="finder-status" role="status"></span>
-       <span class="finder-keys"><kbd>↑</kbd><kbd>↓</kbd>选择 <kbd>Enter</kbd>打开 <kbd>Esc</kbd>关闭</span>`,
+       <span class="finder-keys"><kbd>↑</kbd><kbd>↓</kbd>选择 <kbd>↵</kbd>打开</span>
+       <button type="button" id="finder-handoff" class="primary" hidden>${icon('flight', 15)}交给 Agent
+         <kbd>${/Mac/.test(navigator.platform) ? '⌘' : 'Ctrl'} ↵</kbd></button>`,
       '',
       'finder',
     )
@@ -87,6 +114,7 @@
     const clear = drawer.querySelector('[data-finder="clear"]')
     const list = drawer.querySelector('#finder-results')
     const empty = drawer.querySelector('.finder-empty')
+    const handoff = drawer.querySelector('#finder-handoff')
     const status = drawer.querySelector('#finder-status')
     let composing = false, active = -1, actions = [], options = []
 
@@ -95,6 +123,8 @@
       options[active]?.setAttribute('aria-selected', 'false')
       active = index
       const option = options[index]
+      handoff.hidden = !actions[index]?.handoff
+      if (!handoff.hidden) handoff.setAttribute('aria-label', '交给 Agent · ' + actions[index].title)
       if (!option) return input.removeAttribute('aria-activedescendant')
       option.setAttribute('aria-selected', 'true')
       input.setAttribute('aria-activedescendant', option.id)
@@ -111,20 +141,13 @@
       actions = []
 
       function group(name, entries, preview) {
-        const hits = query
-          ? entries.filter((row) => words.every((word) => row.search.includes(word)))
-          : entries.slice(0, preview)
+        const hits = query ? matches(entries, words, number) : entries.slice(0, preview)
         if (!hits.length) return ''
-        // 输入完整单号后直接回车，优先打开精确匹配项，同一单号下保持原顺序。
-        if (number) {
-          const exact = (row) => row.details[0] === '#' + number
-          hits.sort((a, b) => Number(exact(b)) - Number(exact(a)))
-        }
         const count = hits.length + (!query && hits.length < entries.length ? ' / ' + entries.length : '')
         const rows = hits.map((row) => {
-          const { glyph, title, run } = row
+          const { glyph, title } = row
           const meta = subtitle(row, words)
-          const i = actions.push(run) - 1
+          const i = actions.push(row) - 1
           return `<button type="button" role="option" aria-selected="false" tabindex="-1" class="finder-option"
             data-finder="${i}" id="finder-option-${i}" title="${esc(meta ? title + ' · ' + meta : title)}">
             <span class="finder-icon finder-${glyph}">${icon(glyph, 16)}</span>
@@ -139,7 +162,7 @@
 
       if (address) {
         list.innerHTML = link
-          ? group('飞书项目', [entry('open', '打开工作项 #' + link[2], [link[1]], () => openLink(query))])
+          ? group('飞书项目', [entry('open', '打开工作项 #' + link[2], [link[1]], () => openLink(query), [], () => quickHandoff(null, query))])
           : ''
       } else {
         list.innerHTML = group('我的待办', todos, 3) + group('活动记录', activity, 2)
@@ -164,9 +187,9 @@
         : '已加载 ' + items.length + ' 条待办'
     }
 
-    function choose(index) {
-      const run = actions[index]
-      if (!run || !drawer.open || !input.isConnected) return
+    function choose(index, quick = false) {
+      const run = quick ? actions[index]?.handoff : actions[index]?.run
+      if (composing || !run || !drawer.open || !input.isConnected) return
       drawer.close()
       // close 事件异步清空旧弹层并恢复焦点，等查找框移除再打开详情。
       function afterClose() {
@@ -188,7 +211,14 @@
     input.onkeydown = (event) => {
       // 部分输入法提交候选词时 isComposing 已复位，仍会发出 229。
       if (composing || event.isComposing || event.keyCode === 229 || event.defaultPrevented) return
-      if (event.altKey || event.metaKey || event.ctrlKey) return
+      if (event.altKey || event.shiftKey) return
+      if (event.metaKey || event.ctrlKey) {
+        if (event.key !== 'Enter') return
+        event.preventDefault()
+        event.stopPropagation()
+        if (!event.repeat) choose(active, true)
+        return
+      }
       const key = event.key
       if (!['ArrowUp', 'ArrowDown', 'Enter', 'Escape'].includes(key)) return
       event.preventDefault()
@@ -198,6 +228,7 @@
       const n = actions.length
       if (n) select((active + (key === 'ArrowDown' ? 1 : -1) + n) % n, true)
     }
+    handoff.onclick = () => choose(active, true)
     list.onclick = (event) => {
       const row = event.target.closest('[data-finder]')
       if (row) choose(Number(row.dataset.finder))
@@ -211,5 +242,5 @@
     input.focus()
   }
 
-  window.DeskFinder = { open }
+  window.DeskFinder = { open, detailLink, findTasks }
 })()

@@ -32,7 +32,7 @@
     <div id="customViews"></div>
   </div>
   <button id="openDeskTab" data-do="openTab" title="打开主标签" aria-label="打开主标签" hidden></button>
-  <div class="rail-foot"><button id="railToggle" aria-controls="rail"></button><small>v0.10.0</small></div>
+  <div class="rail-foot"><button id="railToggle" aria-controls="rail"></button><small id="deskVersion">v0.11.0</small></div>
 </aside>
 <button id="railMask" aria-label="收起导航" hidden></button>
 <div id="deskBody">
@@ -49,7 +49,28 @@
   <button id="settings" title="个人模板" aria-label="个人模板"></button>
 </header>
 
-<section id="overview" class="wb-screen"></section>
+<section id="overview" class="wb-screen">
+  <div class="td-home"><div class="td-page">
+    <div class="td-launch">
+      <div class="td-head">
+        <h1>今日工作台</h1>
+        <p id="todayDate"></p>
+      </div>
+      <div class="td-search" role="search">
+        <span id="todayLens"></span>
+        <input id="todayQuery" type="text" aria-label="查找待办或粘贴工作项链接" aria-controls="todayContent"
+          placeholder="搜索标题、单号或粘贴链接" autocomplete="off" spellcheck="false">
+        <kbd>/</kbd>
+        <button id="todayClear" type="button" aria-label="清空查找" hidden></button>
+      </div>
+    </div>
+    <section id="todayOverview" class="td-hero" aria-label="工作总览" hidden>
+      <div id="todayFocus" class="td-story" aria-live="polite"></div>
+      <div class="td-art"><div id="todayWeek" class="td-paper"></div></div>
+    </section>
+    <div id="todayContent"></div>
+  </div></div>
+</section>
 <section id="history" class="wb-screen" hidden></section>
 <section class="wb-screen" id="collection" hidden></section>
 <section id="weekly" hidden></section>
@@ -106,10 +127,13 @@
 <script src="sections.js"></script>
 <script src="reader.js"></script>
 <script src="compose.js"></script>
+<script src="handoff.js"></script>
 <script src="planner.js"></script>
 <script src="views.js"></script>
 <script src="weekly.js"></script>
+<script src="overview.js"></script>
 <script src="today.js"></script>
+<script src="today-controller.js"></script>
 <script src="finder.js"></script>
 <script src="lookup.js"></script>
 <script src="setup.js"></script>

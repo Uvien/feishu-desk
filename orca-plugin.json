@@ -5,7 +5,7 @@
   "author": {
     "name": "Uvien"
   },
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "在 Orca 查看飞书待办和 Bug、选读关联文档，回到本机工作区或交给 Agent 分析需求、定位问题和开发。",
   "execution": "trusted-worker",
   "pluginApi": 1,
