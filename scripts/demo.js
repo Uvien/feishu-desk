@@ -115,7 +115,18 @@
     { name: '示例工作区 A', branch: 'feature/filters', id: 'w1' },
     { name: '示例工作区 B', branch: 'main', id: 'w2' },
   ]
-  const state = new Map([[rows[0].id, { name: workspaces[0].name, workspaceId: 'w1', branch: workspaces[0].branch }]])
+  const link = ({ id, name, branch }) => ({ workspaceId: id, name, branch })
+  const state = new Map([
+    [rows[0].id, link(workspaces[0])],
+    [rows[1].id, { ...link(workspaces[0]), additional: [link(workspaces[1])] }],
+  ])
+  let currentId = 'w1'
+  function linked(id) {
+    const saved = state.get(id)
+    if (!saved) return []
+    const { additional = [], ...first } = saved
+    return [first, ...additional]
+  }
   const stars = new Set([rows[0], rows[2]].map((item) => `${item.projectKey}:${item.id}`))
   const entries = new Map()
   let custom = ''
@@ -196,7 +207,7 @@
         const row = rows.find((i) => i.id === p.ref?.id)
         if (!row) throw new Error('离线演示只支持示例工作项。')
         const { description, docs } = details[row.id]
-        const item = { ...row, description }
+        const item = { ...row, description, selectedNode: p.node }
         const links = docs.map(({ title, kind = 'docx' }) => ({ title, kind, url: '' }))
         entries.set(item.id, { item, docs, versions: [] })
         return { item, token: item.id, links, saved: state.get(item.id) }
@@ -227,15 +238,20 @@
         return doc
       }
       case 'workspaceChoices':
-        return { workspaces, currentId: 'w1' }
+        return { workspaces, currentId, verifyIds: [] }
       case 'workspaceItems': {
-        const workspace = workspaces[0]
-        const items = rows.filter((row) => state.get(row.id)?.workspaceId === workspace.id)
+        const workspace = workspaces.find(w => w.id === currentId)
+        const items = rows.filter(row => linked(row.id).some(w => w.workspaceId === workspace.id))
           .map(({ projectKey, projectName, id, title }) => ({ projectKey, projectName, id, title, verified: true }))
         return { workspace, items, truncated: false }
       }
-      case 'openWorkspace':
+      case 'openWorkspace': {
+        const links = linked(p.token)
+        const id = p.workspaceId ?? (links.length === 1 ? links[0].workspaceId : null)
+        if (!links.some(link => link.workspaceId === id)) throw new Error('请选择已关联的工作区。')
+        currentId = id
         return { opened: true }
+      }
       case 'openSession':
         return { focused: true }
       case 'targets':
@@ -245,14 +261,26 @@
             { id: 'codex', name: 'Codex' },
             { id: 'claude', name: 'Claude Code' },
           ],
-          currentId: 'w1',
+          currentId,
+          verifyIds: [],
         }
       case 'template':
         if (p.value != null) custom = p.value
         return custom
       case 'bind': {
-        const w = workspaces.find((w) => w.id === p.workspaceId)
-        const saved = w ? { workspaceId: w.id, name: w.name, branch: w.branch } : null
+        const entries = linked(p.token)
+        const previous = p.previousId ?? (entries.length === 1 ? entries[0].workspaceId : null)
+        const index = entries.findIndex(entry => entry.workspaceId === previous)
+        const w = workspaces.find(w => w.id === p.workspaceId)
+        if (!p.workspaceId && index >= 0) entries.splice(index, 1)
+        else if (!w) throw new Error('请选择工作区。')
+        else if (p.operation === 'add' || !entries.length) entries.push(link(w))
+        else if (index >= 0) entries[index] = link(w)
+        else throw new Error('请重新选择要更改的工作区。')
+        if (new Set(entries.map(entry => entry.workspaceId)).size !== entries.length)
+          throw new Error('该工作区已关联，请选择其他工作区。')
+        const [first, ...additional] = entries
+        const saved = additional.length ? { ...first, additional } : first ?? null
         state.set(p.token, saved)
         return saved
       }
@@ -272,6 +300,7 @@
             '离线演示，未连接飞书或 Agent。',
             task,
             '#' + item.id + ' ' + item.title,
+            ...(item.selectedNode ? ['所选待办节点 · ' + item.selectedNode] : []),
             item.description,
             ...p.indices.map((ref) => Number.isInteger(ref)
               ? versions[ref].content

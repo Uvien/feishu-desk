@@ -5,6 +5,8 @@
   const demo = document.documentElement.dataset.preview === 'true'
   const mobile = matchMedia('(max-width:735px)')
   const icons = {
+    flight: 'm21 3-7 18-4-8-8-4 19-6ZM10 13 21 3',
+    clock: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 7v5l3 2',
     panel:'M4 4h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Zm5 0v16',
     list:'M8 5h13M8 12h13M8 19h13M3 5h.2M3 12h.2M3 19h.2',
     week: 'M4 5h16v16H4zM4 10h16M8 3v4m8-4v4M8 14h.1m3.9 0h.1m3.9 0h.1M8 17h.1m3.9 0h.1',
@@ -79,14 +81,7 @@
     docs = [],
     clock = 0,
     loading = false
-  let timer,
-    mode,
-    custom = '',
-    targets,
-    chosen = {},
-    draft,
-    ticket,
-    issuing = false
+  let timer, handoff, bindingVersion, openingLink = false
   async function rpc(name, input = {}) {
     if (demo) return window.offlineDesk.request(name, input)
     let reply
@@ -129,6 +124,7 @@
       ['/', '搜索标题、单号或粘贴工作项链接'],
       ['↑  ↓', '在列表中移动焦点'],
       ['Enter', '打开当前待办或输入的链接'],
+      ['⌘ / Ctrl + Enter', '从工作项进入 Agent 配置，再按一次预览任务。启动需单独确认'],
       ['J  K', '下一项、上一项'],
       ['S', '切换所选工作项的星标'],
       ['Esc', '关闭弹窗、清除搜索或返回列表'],
@@ -138,7 +134,7 @@
       `<div class="keys">${rows.map(([k, v]) => `<div><kbd>${k}</kbd>${v}</div>`).join('')}</div>
  <p class="hint">快捷键在需求台有焦点时生效。窄侧栏可用左上角返回，宽屏可同时查看待办和需求。</p><p class="hint">在右侧栏点击「打开主标签」可使用宽屏视图。首次打开时 Orca 可能显示单独的启动文件夹。星标仅保存在本机。</p><p class="hint">Bug 与星标可以叠加时间筛选。今日到期看截止日期，本周任务包含周一到周日间有排期的待办，选中日期可进一步查看。点击已选条件取消，点击全部清除快捷筛选。</p>`,
       '',
-      '飞书需求台   /   0.10.0   ·   Uvien',
+      '飞书需求台   /   ' + $('deskVersion').textContent + '   ·   Uvien',
       'help',
     )
   }
@@ -240,7 +236,7 @@
     const q = isLink() ? '' : $('query').value.trim().toLowerCase().replace(/^#/, '')
     const base = rows.filter(
       (i) =>
-        (!doing || window.DeskBench.developing(i)) &&
+        (!doing || window.DeskOverview.developing(i)) &&
         (!$('filter').value || i.projectKey === $('filter').value) &&
         (!$('node').value || (i.node || i.status) === $('node').value) &&
         [i.title, i.id, i.node, i.status, i.projectName, typeLabel(i.type), isBug(i.type) ? 'bug' : '']
@@ -362,7 +358,9 @@
    <span class="id">#${esc(i.id)}</span><span class="grow"></span>${deadline(i.due, true)}</span>
    <span class="row-title">${esc(i.title || '未命名工作项')}</span>
    <span class="row-meta bottom-meta">${stage(i.node || i.status)}${workbench?.badge(workbench.latest(i)) || ''}<span class="ellipsis project">${esc(i.projectName || '飞书项目')}</span></span>
-   </button>${starButton(i, n)}</div>`
+   </button>${starButton(i, n)}
+   <button class="quick-handoff" data-do="handoff" data-index="${n}" aria-label="交给 Agent · #${esc(i.id)}"
+     title="交给 Agent">${icon('flight', 15)}交给 Agent</button></div>`
           })
           .join('') || noMatch()
     $('page').innerHTML = more
@@ -443,8 +441,8 @@
       const reference = selected ?? data?.item
       if (reference) {
         const sameItem = (i) => key(i) === key(reference)
-        selected = rows.find((i) => sameItem(i) && i.node === reference.node) ??
-          (more ? reference : rows.find(sameItem) ?? null)
+        const node = reference.selectedNode ?? reference.node
+        selected = rows.find(i => sameItem(i) && i.node === node) ?? (more ? reference : null)
       }
       renderList()
       if (
@@ -460,7 +458,7 @@
         workbench.active() === 'inbox' &&
         !append &&
         !data &&
-        !selected &&
+        !openingLink && !selected &&
         !mobile.matches &&
         visible[0] &&
         !drawer.open
@@ -482,6 +480,7 @@
   }
   function empty() {
     ++clock
+    openingLink = false
     data = null
     selected = null
     docs = []
@@ -493,7 +492,7 @@
   /** 回到当前详情时复用文档勾选和对比基线，选择其他节点仍按行打开。 */
   function showRow(ref) {
     if (!ref) return
-    if (data && (ref === selected || ref === data.item)) {
+    if (data && (ref === data.item || (ref === selected && (ref.node || '') === (data.item.selectedNode || '')))) {
       document.body.classList.add('reading')
       requestAnimationFrame(measureDescription)
       return
@@ -506,20 +505,22 @@
     const seq = ++clock
     activeRequest++
     data = null
-    selected = ref
+    selected = ref?.selectedNode ? rows.find(row => key(row) === key(ref) && row.node === ref.selectedNode) ?? ref : ref
     docs = []
-    chosen = {}
-    ticket = null
+    openingLink = !!url
     if (explicit) document.body.classList.add('reading')
     renderList()
     $('detail').innerHTML = backButton + skeleton(true)
     $('bottom').innerHTML = ''
     try {
-      const result = await rpc('detail', url ? { url } : { ref: { projectKey: ref.projectKey, id: ref.id } })
+      // 只有明确选中的待办才带入节点。链接和历史记录只定位工作项。
+      const node = ref?.selectedNode ?? (rows.includes(ref) ? ref.node : undefined)
+      const result = await rpc('detail', url ? { url } : { ref: { projectKey: ref.projectKey, id: ref.id }, node })
       if (seq !== clock) return
       data = result
       if (url) {
-        selected = rows.find((r) => key(r) === key(data.item)) || null
+        const matches = rows.filter(r => key(r) === key(data.item))
+        selected = matches.length === 1 ? matches[0] : null
         $('query').value = ''
         renderList()
       }
@@ -534,6 +535,8 @@
       retry.textContent = '重新读取'
       retry.onclick = () => openRow(ref, true, url)
       $('detail').querySelector('.blank').append(retry)
+    } finally {
+      if (seq === clock) openingLink = false
     }
   }
   function fileIcon(kind) {
@@ -568,7 +571,8 @@
   <div class="line subject-meta">${typeBadge(detailType(), 16)}${stage(i.status || i.node)}</div>
   <h2>${esc(i.title || '未命名工作项')}</h2>
   <div class="properties">
-  ${i.node && i.node !== i.status ? '<div><small>当前节点</small><span>' + esc(i.node) + '</span></div>' : ''}
+  ${i.selectedNode ? '<div><small>所选待办节点</small><span>' + esc(i.selectedNode) + '</span></div>' : ''}
+  ${i.node && i.node !== i.status && i.node !== i.selectedNode ? '<div><small>当前节点</small><span>' + esc(i.node) + '</span></div>' : ''}
   ${i.priority ? '<div><small>优先级</small><span class="priority">' + esc(i.priority) + '</span></div>' : ''}
   ${dayNumber(i.due) != null ? '<div><small>截止日期</small>' + deadline(i.due) + '</div>' : ''}
   </div>
@@ -586,40 +590,50 @@
     requestAnimationFrame(measureDescription)
   }
 
+  /** 首项与附加项在界面中平级，操作始终按工作区 ID 定位。 */
+  function boundWorkspaces() {
+    const saved = data?.saved
+    return saved ? [saved, ...(saved.additional || [])] : []
+  }
+
   /** 关联变更只更新工作区，保留已展开的描述和文档阅读状态。 */
   function renderWorkspace() {
-    const saved = data.saved
-    const info = saved
-      ? [saved.project !== saved.name && saved.project, saved.branch ? '分支 ' + saved.branch : '未记录分支']
-          .filter(Boolean)
-          .join(' · ')
-      : '关联后可直接打开本机工作区。'
+    const bindings = boundWorkspaces()
+    const count = bindings.length
+    const panels = (count ? bindings : [null]).map((saved, index) => {
+      const label = saved ? saved.name || saved.workspaceId : '尚未关联'
+      const info = saved
+        ? [saved.project !== label && saved.project, saved.branch ? '分支 ' + saved.branch : '未记录分支',
+            count > 1 && 'ID ' + saved.workspaceId].filter(Boolean).join(' · ')
+        : '关联后可直接打开本机工作区。'
+      return `<div class="workspace-panel" ${saved ? `data-bound-workspace="${esc(saved.workspaceId)}"` : ''}>
+        <div class="workspace-line">
+          <span class="workspace-glyph">${icon('workspace', 18)}</span>
+          <div class="grow"><strong ${index ? '' : 'id="wslabel"'}>${esc(label)}</strong>
+            <div class="hint">${esc(info)}</div></div>
+          ${saved ? `<div class="workspace-actions">
+            <button class="smallbtn" data-do="choose">更改关联</button>
+            <button class="secondary" data-do="openWorkspace">${icon('open', 14)}打开工作区</button>
+          </div>` : '<button class="secondary" data-do="choose">选择工作区</button>'}
+        </div>
+        <div ${index ? '' : 'id="wsSession"'} class="workspace-line workspace-session" hidden></div>
+        <p ${index ? '' : 'id="wsMessage"'} class="ws-message hint caution" role="status"></p>
+      </div>`
+    })
     $('workspace').innerHTML = `<div class="line group-title">
-      <h3 class="grow">开发工作区</h3>
-      ${saved ? '<button class="smallbtn" data-do="choose">更改关联</button>' : ''}
-    </div>
-    <div class="workspace-panel">
-      <div class="workspace-line">
-        <span class="workspace-glyph">${icon('workspace', 18)}</span>
-        <div class="grow"><strong id="wslabel">${esc(saved ? saved.name || saved.workspaceId : '尚未关联')}</strong>
-          <div class="hint">${esc(info)}</div></div>
-        ${saved
-          ? `<button class="secondary" data-do="openWorkspace">${icon('open', 14)}打开工作区</button>`
-          : '<button class="secondary" data-do="choose">选择工作区</button>'}
-      </div>
-      <div id="wsSession" class="workspace-line workspace-session" hidden></div>
-      <p class="hint caution" id="wsMessage" role="status"></p>
-    </div>`
+      <h3 class="grow">开发工作区${count > 1 ? ` <small>${count}/12</small>` : ''}</h3>
+      ${count ? `<button class="smallbtn" data-do="addWorkspace" ${count >= 12 ? 'disabled' : ''}>
+        ${count >= 12 ? '已达上限' : icon('plus', 14) + '新增关联'}</button>` : ''}
+    </div>${panels.join('')}`
     renderSession()
   }
 
   /** 优先展示可返回的会话，无法核验时仅展示同一工作项和目标的记录。 */
-  function latestSession() {
-    const binding = data.saved
+  function latestSession(binding) {
     const records = workbench.records().filter(
       (r) =>
         key(r) === key(data.item) &&
-        (!binding || (r.workspaceId === binding.workspaceId &&
+        (!data.saved || (binding && r.workspaceId === binding.workspaceId &&
           (r.branch || '') === (binding.branch || ''))),
     )
     return records.find(canReturn) ?? records[0]
@@ -628,11 +642,17 @@
   const canReturn = (row) => row.available === true && row.uid && row.state && row.state !== 'unknown'
   const canStartBuild = (row) => row.state === 'done' && ['analysis', 'bug'].includes(row.mode)
 
-  /** 只更新会话状态时保留按钮焦点和请求中的禁用状态。 */
   function renderSession() {
-    const host = $('wsSession')
-    if (!host || !data) return
-    const row = latestSession()
+    if (!data) return
+    const bindings = boundWorkspaces()
+    for (const panel of $('workspace').querySelectorAll('.workspace-panel')) {
+      const binding = bindings.find((item) => item.workspaceId === panel.dataset.boundWorkspace)
+      renderWorkspaceSession(panel.querySelector('.workspace-session'), latestSession(binding))
+    }
+  }
+
+  /** 只更新会话状态时保留按钮焦点和请求中的禁用状态。 */
+  function renderWorkspaceSession(host, row) {
     host.hidden = !row
     if (!row) {
       delete host.dataset.session
@@ -702,10 +722,11 @@
         '</div>'
     $('bottom').innerHTML = `<div class="line footin">
  <div class="grow line manifest" aria-live="polite">${icon('layers', 19)}<div><strong>工作项${included ? ' + ' + included + ' 篇文档' : '描述'}</strong><div class="hint ${tooLarge ? 'err' : ''}">${waiting ? '正在读取正文…' : tooLarge ? '超过 32 KiB，可在派发时按章节选取' : included ? '已带入勾选的正文' : '勾选文档可带入正文'}</div></div></div>
- <button class="primary" data-do="configure" ${waiting ? 'disabled' : ''}>${icon('send', 17)} 交给 Agent</button>
+ <button class="primary" data-do="configure" ${waiting ? 'disabled' : ''}>${icon('flight', 17)} 交给 Agent</button>
  </div>`
   }
-  async function readDoc(index, show, force = false) {
+  /** 阅读器、详情和交接窗口共用文档缓存。弹窗关闭后只缓存已请求的正文，不加入交接。 */
+  async function readDoc(index, { show = false, force = false, accept } = {}) {
     const d = docs[index]
     if (!d || d.loading) return
     const action = show ? ++activeRequest : activeRequest
@@ -721,7 +742,7 @@
         d.checked = false
         d.selected = null
       }
-      if (!show) d.checked = true
+      if (!show) d.checked = !accept || accept()
       else if (activeRequest === action && currentlyReading()) {
         d.draftSections = undefined
         reader.render({
@@ -759,36 +780,34 @@
     async function fetchNext() {
       while (docs === source && next < source.length) {
         const i = next++
-        if (!source[i].checked) await readDoc(i, false)
+        if (!source[i].checked) await readDoc(i)
       }
     }
     await Promise.all([fetchNext(), fetchNext()])
   }
-  function context() {
-    return { modal, esc, icon, option, mode, draft, custom, targets, chosen, data, docs, demo, renderDocs }
+  /** 复用已打开工作项的选段。换单、退回列表或打开其他弹窗后，迟到的详情只用于展示。 */
+  async function quickHandoff(ref, url = '') {
+    if ((!ref && !url) || drawer.open) return
+    if (workbench.active() !== 'inbox') workbench.navigate('inbox')
+    const ready = url ? openRow(null, true, url) : showRow(ref)
+    const request = activeRequest
+    await ready
+    if (request !== activeRequest || !data || !currentlyReading() || drawer.open) return
+    if (docs.some(d => d.loading)) return notice('文档还在读取，请稍后再试。')
+    $('bottom').querySelector('[data-do="configure"]')?.click()
   }
 
-  /** 新任务复用当前工作项的勾选范围，既不读取旧对话，也不直接启动 Agent。 */
   async function configureAgent(button, previous) {
     const session = data
     const request = ++activeRequest
-    const reply = await Promise.all([rpc('targets', { token: session.token }), rpc('template')])
+    const [targets, custom] = await Promise.all([rpc('targets', { token: session.token }), rpc('template')])
     if (request !== activeRequest || data !== session || drawer.open || !button.isConnected) return
     if (docs.some((d) => d.loading)) return notice('文档还在读取，请稍后再试。')
-    ;[targets, custom] = reply
-    chosen = {}
-    if (previous) {
-      chosen.agent = previous.agent
-      // 无关联时当前聚焦的工作区可能已经切换，不能把新任务默认发往别处。
-      const current = targets.workspaces.find((w) => w.id === targets.currentId)
-      if (!data.saved && (current?.id !== previous.workspaceId || (current.branch || '') !== previous.branch)) {
-        chosen.workspaceId = ''
-      }
-    }
-    ticket = null
-    mode = previous ? 'build' : isBug(detailType()) ? 'bug' : 'analysis'
-    draft = null
-    compose.config(context())
+    handoff = window.DeskHandoff.start({
+      data, docs, targets, custom, demo, rpc, drawer, notice, modal, esc, icon, option, renderDocs, readDoc,
+      bindings: boundWorkspaces(), bug: isBug(detailType()), isCurrent: () => data === session,
+      sync: () => workbench.sync(),
+    }, previous)
   }
 
   function goBack() {
@@ -860,6 +879,16 @@
       }
       case 'star':
         return toggleStar(b.dataset.index === 'detail' ? data?.item : rows[index])
+      case 'todayLink':
+      case 'todayAgent': {
+        const url = $('todayQuery').value.trim()
+        if (!window.DeskFinder.detailLink.test(url)) return
+        if (action === 'todayAgent') return quickHandoff(null, url)
+        workbench.navigate('inbox')
+        return openRow(null, true, url)
+      }
+      case 'handoff':
+        return quickHandoff(rows[index])
       case 'row':
         return showRow(rows[index])
       case 'back':
@@ -873,9 +902,8 @@
         reset()
         return
       case 'store': {
-        const saved = await rpc('template', { value: $('mine').value })
+        await rpc('template', { value: $('mine').value })
         if (!b.isConnected) return
-        custom = saved
         drawer.close()
         notice('已保存个人模板')
         return
@@ -887,7 +915,7 @@
       case 'next':
         return step(action === 'prev' ? -1 : 1)
       case 'reload':
-        return openRow(selected || data.item)
+        return openRow(data.item)
       case 'source':
         return external(data.item.url)
       case 'copy-id': {
@@ -917,7 +945,7 @@
         return external(docs[index].link.url)
       case 'doc':
       case 'compare':
-        return readDoc(index, true, action === 'compare')
+        return readDoc(index, { show: true, force: action === 'compare' })
       case 'include': {
         const d = docs[index]
         if (d.draftSections === undefined) d.checked = !d.checked
@@ -931,26 +959,30 @@
         return
       }
       case 'openWorkspace': {
-        if (!data.saved) return
-        const saved = data.saved
+        const panel = b.closest('[data-bound-workspace]')
+        if (!panel) return
+        const { boundWorkspace: workspaceId } = panel.dataset
+        const message = panel.querySelector('.ws-message')
+        const change = panel.querySelector('[data-do="choose"]')
         try {
-          const result = await rpc('openWorkspace', { token: data.token })
+          const result = await rpc('openWorkspace', { token: data.token, workspaceId })
           if (result?.opened !== true) throw new Error('工作区未打开。')
-          if (data !== session || saved !== data.saved) return
-          $('wsMessage').textContent = ''
-          $('workspace').querySelector('[data-do="choose"]').textContent = '更改关联'
+          if (!panel.isConnected) return
+          message.textContent = ''
+          change.textContent = '更改关联'
           notice(demo ? '离线预览，不会切换真实工作区。' : '已打开关联工作区。')
         } catch (err) {
-          if (data !== session || saved !== data.saved) return
-          $('wsMessage').textContent = err.message
-          $('workspace').querySelector('[data-do="choose"]').textContent = '重新关联'
+          if (!panel.isConnected) return
+          message.textContent = err.message
+          change.textContent = '重新关联'
           notice(err.message)
         }
         return
       }
       case 'startBuild':
       case 'returnSession': {
-        const record = latestSession()
+        const id = b.closest('.workspace-panel').dataset.boundWorkspace
+        const record = latestSession(boundWorkspaces().find((w) => w.workspaceId === id))
         if (!record || record.uid !== b.dataset.uid || !canReturn(record))
           return notice('会话已变化，请重新核对。')
         if (action === 'startBuild') {
@@ -965,92 +997,55 @@
         notice(demo ? '离线预览，不会切换真实会话。' : '已定位原终端。')
         return
       }
-      case 'choose': {
+      case 'choose':
+      case 'addWorkspace': {
+        const adding = action === 'addWorkspace'
+        const id = b.closest('[data-bound-workspace]')?.dataset.boundWorkspace
+        const bindings = boundWorkspaces()
+        const previous = bindings.find((w) => w.workspaceId === id)
+        if (adding && bindings.length >= 12) return notice('最多关联 12 个工作区。')
+        if (!adding && data.saved && !previous) return notice('关联已变化，请刷新工作项详情。')
         const request = ++activeRequest
         const choices = await rpc('workspaceChoices', { token: data.token })
         if (request !== activeRequest || data !== session || drawer.open || !b.isConnected) return
-        targets = choices
-        return compose.choose(context())
+        bindingVersion = choices.targetVersion
+        return compose.choose({ modal, icon, esc, option, data, targets: choices, bindings, adding, previous })
       }
       case 'configure':
         return configureAgent(b)
       case 'bind':
       case 'unbind': {
-        const workspaceId = action === 'unbind' ? '' : $('ws').value
-        if (!workspaceId && action === 'bind') return notice('请选择工作区。')
-        const saved = await rpc('bind', { token: data.token, workspaceId, targetVersion: targets.targetVersion })
+        const select = $('ws')
+        const { previousId } = select.dataset
+        const operation = action === 'unbind' ? 'remove' : select.dataset.operation
+        const workspaceId = operation === 'remove' ? '' : select.value
+        if (!workspaceId && operation !== 'remove') return notice('请选择工作区。')
+        if (operation === 'remove' && !previousId) return notice('请重新选择要解除的关联。')
+        const foot = b.closest('.foot')
+        foot.inert = true
+        let saved
+        try {
+          saved = await rpc('bind', { token: data.token, workspaceId, targetVersion: bindingVersion,
+            operation, previousId })
+        } finally {
+          foot.inert = false
+        }
         if (data !== session) return
         data.saved = saved
-        chosen = {}
         if (b.isConnected) drawer.close()
         renderWorkspace()
-        notice(workspaceId ? '已关联工作区' : '已解除关联')
+        notice(operation === 'remove' ? '已解除该工作区的关联' : '已关联工作区')
         return
       }
       case 'edit':
-        ticket = null
-        compose.config(context())
-        return
-      case 'review': {
-        const workspaceId = $('ws').value,
-          agent = $('agent').value
-        if (!workspaceId || !agent) return notice('请选择目标工作区和 Agent。')
-        chosen = { workspaceId, agent }
-        draft = $('instruction').value.trim()
-        mode = $('instruction').dataset.mode
-        if (!draft) return notice('请填写指令或选择其他模板。')
-        const indices = docs.flatMap((d, index) => {
-          if (!d.checked) return []
-          return d.selected ? [{ index, snapshot: d.doc.snapshot, sections: d.selected }] : [index]
-        })
-        // 确认页必须与提交预览时的指令一致，等待期间可按 Esc 取消。
-        const body = drawer.querySelector('.scroll')
-        body.inert = true
-        let r
-        try {
-          r = await rpc('prepare', {
-            ...chosen, token: data.token, targetVersion: targets.targetVersion, indices, instruction: draft, mode,
-          })
-          if (r.workspaceChanged && b.isConnected && drawer.open && data === session) {
-            const refreshed = await rpc('targets', { token: data.token })
-            if (!b.isConnected || !drawer.open || data !== session) return
-            targets = refreshed
-            chosen = { workspaceId: '', agent }
-            compose.config(context())
-            return notice('工作区或分支已变化，已刷新列表。请重新选择工作区并预览。')
-          }
-        } finally {
-          body.inert = false
-        }
-        if (!b.isConnected || !drawer.open || data !== session) return
-        if (!r.ticket || r.workspace?.id !== workspaceId) return notice('无法核对派发工作区，请重新预览。')
-        ticket = r.ticket
-        compose.review({ ...context(), workspace: r.workspace, prompt: r.prompt, expires: r.expires })
-        return
-      }
-      case 'send': {
-        if (!ticket || issuing) return
-        issuing = true
-        const once = ticket
-        ticket = null
-        try {
-          const receipt = await rpc('launch', { ticket: once })
-          drawer.close()
-          notice(
-            receipt?.warning ||
-              (demo ? '已模拟派发，未启动真实 Agent。' : 'Agent 终端已启动，请在目标工作区核对执行情况。'),
-          )
-        } finally {
-          issuing = false
-          b.hidden = true
-          void workbench.sync()
-        }
-      }
+      case 'review':
+      case 'send':
+        return handoff?.[action](b)
     }
   }
   document.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-do]')
-    if (!b || b.disabled || issuing) return
+    if (!b || b.disabled || handoff?.issuing()) return
     b.disabled = true
     b.setAttribute('aria-busy', 'true')
     const wait = setTimeout(() => {
@@ -1068,19 +1063,19 @@
     }
   })
   drawer.oncancel = (e) => {
-    if (issuing) e.preventDefault()
+    if (handoff?.issuing()) e.preventDefault()
   }
   drawer.onclose = () => {
     if (drawer.open) return
     activeRequest++
-    ticket = null
+    handoff = null
     drawer.replaceChildren()
     if (restoring?.isConnected) restoring.focus({ preventScroll: true })
   }
   $('detail').onchange = (e) => {
     const n = e.target.dataset.select
     if (n === undefined) return
-    if (e.target.checked) readDoc(Number(n), false)
+    if (e.target.checked) readDoc(Number(n))
     else {
       docs[n].checked = false
       renderDocs()
@@ -1109,8 +1104,8 @@
   $('settings').onclick = async () => {
     const request = ++activeRequest
     try {
-      custom = await rpc('template')
-      if (request === activeRequest && !drawer.open) compose.preferences(context())
+      const custom = await rpc('template')
+      if (request === activeRequest && !drawer.open) compose.preferences({ modal, custom })
     } catch (e) {
       notice(e.message)
     }
@@ -1142,10 +1137,35 @@
     else if (visible.length) openRow(visible[0])
   }
   document.addEventListener('keydown', (e) => {
-    if (e.isComposing || e.altKey || e.metaKey || e.ctrlKey || e.defaultPrevented || drawer.open) return
+    if (e.isComposing || e.keyCode === 229 || e.altKey || e.defaultPrevented) return
+    if (e.metaKey || e.ctrlKey) {
+      if (e.key !== 'Enter' || e.shiftKey) return
+      if (drawer.open) {
+        // 预览页不绑定启动快捷键，长按或重复按键均不能确认。
+        if (drawer.dataset.kind !== 'config' && drawer.dataset.kind !== 'review') return
+        e.preventDefault()
+        if (!e.repeat && drawer.dataset.kind === 'config') drawer.querySelector('[data-do="review"]')?.click()
+      } else if (workbench.active() === 'inbox') {
+        const row = e.target.closest('.row')
+        const search = e.target === $('query')
+        if (!row && !search && !currentlyReading()) return
+        e.preventDefault()
+        if (e.repeat) return
+        if (search && isLink()) void quickHandoff(null, $('query').value.trim())
+        else if (search || row) void quickHandoff(row ? rows[Number(row.dataset.index)] : visible[0])
+        else $('bottom').querySelector('[data-do="configure"]')?.click()
+      }
+      return
+    }
+    if (drawer.open) return
     if (workbench.active() !== 'inbox') {
       if (e.key === '/' && !e.target.closest('input,textarea,select,[contenteditable]')) {
         e.preventDefault()
+        if (workbench.active() === 'overview') {
+          $('todayQuery').focus()
+          $('todayQuery').select()
+          return
+        }
         workbench.navigate('inbox')
         goBack()
         $('query').focus()
@@ -1154,6 +1174,7 @@
     }
     const q = $('query')
     if (e.key === 'Escape') {
+      activeRequest++
       if (document.activeElement === q && q.value) {
         q.value = ''
         renderList()
@@ -1206,7 +1227,7 @@
     })
   window.addEventListener('resize', measureDescription)
   mobile.addEventListener('change', () => {
-    if (workbench.active() === 'inbox' && !mobile.matches && !data && !selected && visible[0] && !drawer.open)
+    if (workbench.active() === 'inbox' && !mobile.matches && !openingLink && !data && !selected && visible[0] && !drawer.open)
       openRow(visible[0], false)
   })
   // 跨午夜时重新计算日期，面板休眠恢复时也检查当天。
@@ -1301,7 +1322,6 @@
         button.textContent = '流程分类'
       }
     },
-    createView: () => views.create(),
     open: showRow,
     filter: (k) => {
       reset()
@@ -1322,14 +1342,14 @@
         if (mobile.matches) document.body.classList.remove('reading')
         requestAnimationFrame(() => {
           if (workbench.active() !== 'inbox') return
-          if (!data && !selected && !mobile.matches && visible.length) void openRow(visible[0], false)
+          if (!openingLink && !data && !selected && !mobile.matches && visible.length) void openRow(visible[0], false)
           measureDescription()
         })
       }
     },
   })
   window.DeskRail.mount({
-    modal, esc, icon, workbench, views, items: () => rows,
+    modal, esc, icon, workbench, views, items: () => rows, quickHandoff,
     openItem(ref) {
       workbench.navigate('inbox')
       return showRow(ref)
@@ -1345,7 +1365,7 @@
       workbench.navigate('inbox')
       // 反查只返回项目和单号，优先沿用当前节点，列表外的工作项也允许打开。
       if (data && key(data.item) === key(ref)) return showRow(data.item)
-      return showRow(rows.find((item) => key(item) === key(ref)) || ref)
+      return showRow(ref)
     },
   })
   empty()

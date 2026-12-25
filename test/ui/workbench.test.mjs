@@ -177,6 +177,11 @@ async function checkSetup(p, show) {
   assert.equal(await p.getAttribute('#instruction', 'data-mode'), 'bug')
   await p.keyboard.press('Escape')
   await p.click('[data-wb="page:overview"]')
+  await p.click('#moreFilters')
+  await p.waitForSelector('#extraFilters')
+  await p.keyboard.press('Escape')
+  assert.equal(await p.getAttribute('#moreFilters', 'aria-expanded'), 'false')
+  await p.click('#moreFilters')
   await p.click('[data-wb="group:doing"]')
   assert.equal(await p.innerText('.row .kind'), '缺陷')
   await p.click('#diagnose')
@@ -234,6 +239,11 @@ try {
     await p.goto(url)
     await p.waitForSelector('.wb-summary')
     await show('overview')
+    // 折叠筛选不能挤出工作项操作，宽屏也应保留同一组筛选。
+    assert.equal(await p.isVisible('#moreFilters'), width <= 604)
+    const badRows = await p.locator('.td-row,.td-launch,.td-search,.td-group,.td-filters').evaluateAll(nodes =>
+      nodes.filter(node => node.scrollWidth > node.clientWidth + 2).map(node => node.className))
+    assert.deepEqual(badRows, [], width + 'px 首页有内容被裁切')
     const bug = p.locator('.td-filter[data-wb="group:bug"]')
     assert.equal(await bug.locator('b').textContent(), '2')
     await bug.click()

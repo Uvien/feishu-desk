@@ -1070,6 +1070,9 @@ h2 {
 .workspace-block {
   container: workspace / inline-size;
 }
+.workspace-panel + .workspace-panel {
+  margin-top: 10px;
+}
 .workspace-actions {
   display: flex;
   align-items: center;
@@ -1092,7 +1095,7 @@ h2 {
 .workspace-line .hint {
   margin-top: 3px;
 }
-#wsMessage:not(:empty) {
+.ws-message:not(:empty) {
   padding: 10px 14px;
   border-top: 1px solid var(--line);
   background: color-mix(in srgb, var(--warn) 6%, var(--bg));
@@ -1545,3 +1548,27 @@ button.waiting:not(.row):before {
     scroll-behavior: auto !important;
   }
 }
+
+.quick-handoff {
+  position: relative;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 550;
+  white-space: nowrap;
+  padding: 6px 9px;
+  line-height: 17px;
+  gap: 5px;
+  background: var(--wash);
+}
+.quick-handoff:not(:disabled):hover,
+.quick-handoff:focus-visible {
+  background: var(--primary);
+  color: white;
+}
+.entry .quick-handoff {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  padding: 4px 6px;
+}
+.entry .bottom-meta { padding-right: 94px; }

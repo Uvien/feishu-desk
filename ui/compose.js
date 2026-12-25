@@ -48,18 +48,27 @@
     </div>`
   }
 
+  /** 逐项核验，兼容只提供首项核验标志的工作区列表。 */
+  function needsCheck({ targets, data }, id) {
+    return !!id && (targets.verifyIds?.includes(id) || (targets.verifyBinding && id === data.saved?.workspaceId))
+  }
+
   /** 筛选只缩小候选范围，清空关键词时恢复上次明确选中的工作区。 */
-  function setupWorkspace({ targets, option, data }, selected, overLimit) {
+  function setupWorkspace(ctx, selected, overLimit) {
+    const { targets, option, bindings, previous } = ctx
     const search = $('.compose-filter input')
     const select = $('#ws')
     const summary = $('#ws-summary')
     const agent = $('#agent')
     const submit = $('.foot .primary')
-    const choices = targets.workspaces.map(({ id, name, project, branch }) => {
+    const bound = new Set(bindings.map((w) => w.workspaceId))
+    // 更改时允许原地重核，新增和替换均排除其他已关联项。派发可临时选任一本机目标。
+    const candidates = targets.workspaces.filter((w) => agent || !bound.has(w.id) || w.id === previous?.workspaceId)
+    const choices = candidates.map(({ id, name, project, branch }) => {
       const label = [...new Set([project, name, branch].filter(Boolean))].join(' / ') || id
-      const tag = id === data.saved?.workspaceId
-        ? targets.verifyBinding ? ' · 需核对' : ' · 已关联'
-        : id === targets.currentId ? ' · 当前' : ''
+      const tag = bound.has(id)
+        ? needsCheck(ctx, id) ? ' · 需复核' : ' · 已关联'
+        : agent && bound.size > 1 ? ' · 临时' : id === targets.currentId ? ' · 当前' : ''
       return { id, label: label + tag, key: (label + ' ' + id).toLowerCase() }
     })
 
@@ -69,6 +78,7 @@
       if (summary) {
         summary.hidden = !select.value
         summary.textContent = select.value ? select.title + ' · ID ' + select.value : ''
+        summary.classList.toggle('verify', !!needsCheck(ctx, select.value))
       }
       const blocked = overLimit?.()
       // 预览或保存期间由宿主锁定按钮，改动筛选条件不能提前解锁。
@@ -81,10 +91,12 @@
       const words = query.split(/\s+/)
       const matches = query ? choices.filter(({ key }) => words.every((word) => key.includes(word))) : choices
       let hint = '请选择工作区'
-      if (!choices.length) hint = '暂无本机工作区'
+      if (!choices.length) hint = targets.workspaces.length ? '没有其他可关联的工作区' : '暂无本机工作区'
       else if (!matches.length) hint = '没有匹配的工作区'
       else if (query) hint = `找到 ${matches.length} 个工作区，请选择`
-      else if (targets.verifyBinding) hint = '请核对关联工作区并重新选择'
+      else if (agent && bound.size > 1) hint = '请选择本次派发的工作区'
+      else if (needsCheck(ctx, agent ? ctx.data.saved?.workspaceId : previous?.workspaceId))
+        hint = '请核对关联工作区并重新选择'
       else if (selected && !choices.some((w) => w.id === selected)) hint = '工作区已不可用，请重新选择'
 
       select.innerHTML =
@@ -104,21 +116,30 @@
   }
 
   function choose(ctx) {
-    const { modal, icon, data, targets } = ctx
+    const { modal, esc, icon, data, targets, previous, adding, bindings } = ctx
+    const check = needsCheck(ctx, previous?.workspaceId)
+    const original = previous && [previous.project, previous.name, previous.branch, 'ID ' + previous.workspaceId]
+      .filter(Boolean).join(' / ')
     modal(
-      '关联工作区',
+      adding ? '新增关联工作区' : previous ? '更改关联工作区' : '关联工作区',
       `<div class="compose">
+        ${previous ? `<div class="compose-bound"><span>原关联</span>${esc(original)}</div>` : ''}
         ${workspaceField(icon)}
         <p id="ws-summary" class="hint" role="status" hidden></p>
-        ${targets.verifyBinding ? '<p class="hint caution">原关联需要核对，请重新选择工作区并确认分支。</p>' : ''}
-        <p class="hint">关联仅保存在本机。保存后可从工作项直接打开工作区，派发时也会默认选中它。</p>
+        ${check ? '<p class="hint caution">原关联需复核，请重新选择工作区并确认分支。</p>' : ''}
+        <p class="hint">${adding ? '最多关联 12 个本机工作区。新增后，派发时需手动选择一个目标。'
+          : bindings.length > 1 ? '更改或解除只影响上方的原关联，其他工作区保持不变。'
+            : '关联仅保存在本机。只有一个关联时，派发会默认选中已核验的工作区。'}</p>
       </div>`,
-      (data.saved ? '<button type="button" class="compose-unbind" data-do="unbind">解除关联</button>' : '') +
+      (previous ? '<button type="button" class="compose-unbind" data-do="unbind">解除关联</button>' : '') +
         `<div class="grow"></div>${cancel}<button type="button" class="primary" data-do="bind">保存关联</button>`,
       data.item.title,
       'choose',
     )
-    setupWorkspace(ctx, targets.verifyBinding ? '' : data.saved?.workspaceId || targets.currentId)
+    const select = $('#ws')
+    select.dataset.operation = adding ? 'add' : 'replace'
+    if (previous) select.dataset.previousId = previous.workspaceId
+    setupWorkspace(ctx, adding || check ? '' : previous?.workspaceId || targets.currentId)
   }
 
   function editor(id, title, placeholder = '') {
@@ -165,19 +186,22 @@
     const { modal, esc, icon, option, mode, draft, custom, targets, chosen, data, docs } = ctx
     const { agents } = targets
     const agent = chosen.agent || agents[0]?.id
-    const workspaceId = chosen.workspaceId ?? (targets.verifyBinding ? '' : data.saved?.workspaceId ?? targets.currentId)
+    const multiple = ctx.bindings.length > 1
+    const manual = multiple || needsCheck(ctx, data.saved?.workspaceId)
+    const workspaceId = chosen.workspaceId ?? (manual ? '' : data.saved?.workspaceId ?? targets.currentId)
     // 仅预览返回和目标刷新延续本次编辑。重新打开配置时从模板开始。
     const resume = chosen.workspaceId !== undefined && drafts.get($('#instruction') || $('.prompt'))
     const state = resume || {
       workspaceId,
       byWorkspace: new Map(),
       values: new Map(),
-      // 只允许调整本次已选正文，返回修改时仍可恢复刚取消的勾选。
+      // 当前弹窗维护选材列表，取消勾选后仍可恢复。
       files: docs.flatMap((entry, index) =>
         entry.checked ? [{ index, entry, length: bytes(window.DeskSections.text(entry.doc, entry.selected ?? null)) }] : [],
       ),
     }
     const { files } = state
+    let reading = false
     modal(
       '交给 Agent',
       `<div class="compose">
@@ -192,14 +216,16 @@
             </select>
           </div>
         </div>
+        ${multiple ? '<p class="compose-pick-note hint">本次只派发到一个工作区。可临时选择其他工作区，切换目标时指令分别保留。</p>' : ''}
+        ${manual ? '<p id="ws-summary" class="hint" role="status" hidden></p>' : ''}
         <div>
           ${editor('instruction', '本次指令<span class="hint">切换任务保留草稿</span>')}
           <p class="compose-fields hint" id="build-note" hidden>将新建会话。请在指令中补充已确认的结论和验收条件，旧对话不会自动带入。</p>
         </div>
-        ${materials(ctx, files, true)}
+        <div id="handoff-materials">${materials(ctx, files, true)}</div>
       </div>`,
       `<span class="compose-budget hint" role="status" title="预览时另计变量展开、转义和附加字段"></span>
-       ${cancel}<button type="button" class="primary" data-do="review">预览派发 ${icon('arrow', 15)}</button>`,
+       ${cancel}<button type="button" class="primary" data-do="review">预览任务 <kbd>${/Mac/.test(navigator.platform) ? '⌘' : 'Ctrl'} ↵</kbd></button>`,
       `#${data.item.id} · ${data.item.title || '未命名工作项'}`,
       'config',
     )
@@ -226,44 +252,69 @@
           ? '超出 32 KiB，请按章节选取或取消部分正文'
           : '超出 32 KiB，请缩短指令或精简原始描述'
       else if (near) message = '接近 32 KiB，请为变量和附加字段预留空间'
-      const blocked = empty || total > byteLimit || selected.length > 20
+      const blocked = reading || empty || total > byteLimit || selected.length > 20
       $('.compose-included').textContent = `${selected.length} 篇文档正文`
-      budget.textContent = `原文与指令 ${size(total)} · ${message}`
+      budget.textContent = reading ? '正在读取文档…' : `原文与指令 ${size(total)} · ${message}`
       budget.classList.toggle('caution', near && !blocked)
       budget.classList.toggle('err', blocked)
       return blocked
     }
     const refresh = setupWorkspace(ctx, workspaceId, overLimit)
     field.addEventListener('input', refresh)
-    for (const file of files) {
-      const { entry, index } = file
-      const picker = $('[data-compose-sections="' + index + '"]')
-      if (!picker) continue
-      window.DeskSections.mount(picker, {
-        doc: entry.doc, selected: entry.selected ?? null,
-        onChange(ids) {
-          entry.selected = ids
-          file.length = bytes(window.DeskSections.text(entry.doc, ids))
-          $('[data-file-size="' + index + '"]').textContent = size(file.length)
+    function mountMaterials() {
+      for (const file of files) {
+        const { entry, index } = file
+        const picker = $('[data-compose-sections="' + index + '"]')
+        if (!picker) continue
+        window.DeskSections.mount(picker, {
+          doc: entry.doc, selected: entry.selected ?? null,
+          onChange(ids) {
+            entry.selected = ids
+            file.length = bytes(window.DeskSections.text(entry.doc, ids))
+            $('[data-file-size="' + index + '"]').textContent = size(file.length)
+            ctx.renderDocs()
+            refresh()
+          },
+        })
+      }
+      for (const box of $('.compose-files').querySelectorAll('input')) {
+        box.onchange = () => {
+          docs[box.value].checked = box.checked
           ctx.renderDocs()
+          const group = $('[data-section-group="' + box.value + '"]')
+          if (group) group.hidden = !box.checked
           refresh()
-        },
-      })
-    }
-    for (const box of $('.compose-files').querySelectorAll('input')) {
-      box.onchange = () => {
-        // 沿用详情勾选入口同步清单和派发下标，正文已缓存，无需再次读取。
-        const source = document.querySelector(`#docrows input[data-select="${box.value}"]`)
-        if (source && !source.disabled) {
-          source.checked = box.checked
-          source.dispatchEvent(new Event('change', { bubbles: true }))
         }
-        box.checked = docs[box.value].checked
-        const group = $('[data-section-group="' + box.value + '"]')
-        if (group) group.hidden = !box.checked
+      }
+      const picker = $('.compose-add')
+      if (!picker) return
+      picker.onclick = async (event) => {
+        const button = event.target.closest('[data-add-doc]')
+        if (!button || reading) return
+        const index = Number(button.dataset.addDoc)
+        const entry = docs[index]
+        reading = true
+        picker.inert = true
         refresh()
+        const current = () => button.isConnected && ctx.drawer.open && ctx.isCurrent()
+        try {
+          await ctx.readDoc(index, { accept: current })
+          if (!current() || !entry.checked) return
+          const content = window.DeskSections.text(entry.doc, entry.selected ?? null)
+          files.push({ index, entry, length: bytes(content) })
+          files.sort((a, b) => a.index - b.index)
+          $('#msg').textContent = ''
+          $('#handoff-materials').innerHTML = materials(ctx, files, true)
+          mountMaterials()
+          $('.compose-files input[value="' + index + '"]').focus()
+        } finally {
+          reading = false
+          picker.inert = false
+          if (field.isConnected && ctx.drawer.open) refresh()
+        }
       }
     }
+    mountMaterials()
 
     /** 首次选目标时保留预先填写的指令，此后按工作区和模板分别恢复草稿。 */
     function switchMode(key, target = state.workspaceId) {
@@ -366,7 +417,7 @@
   }
 
   /** 两步共用传出清单，确认页只展示最终勾选的正文。 */
-  function materials({ data, icon, esc }, files, editable = false) {
+  function materials({ data, docs, icon, esc }, files, editable = false) {
     const { item } = data
     const rows = []
     const groups = []
@@ -396,8 +447,16 @@
         <span class="hint">${doc?.revision ? '版本 ' + esc(doc.revision) + ' · ' : ''}<span data-file-size="${index}">${size(length)}</span></span>
       </li>`)
     }
+    const listed = new Set(files.map(f => f.index))
+    const remaining = editable ? docs.flatMap(({ link, doc }, index) => {
+      if (listed.has(index)) return []
+      const name = doc?.title || link.title || '关联文档 ' + (index + 1)
+      return [`<button type="button" data-add-doc="${index}">${icon('plus', 14)}
+        <span>${esc(name)}</span></button>`]
+    }) : []
     return `<div>
       <div class="compose-heading">传出范围<span class="compose-included hint">${rows.length} 篇文档正文</span></div>
+      ${item.selectedNode ? `<p class="compose-node">所选待办节点 · ${esc(item.selectedNode)}</p>` : ''}
       ${scopeWarning}
       <p class="compose-fields hint">包含本次指令、工作项编号、标题、链接、项目、类型、状态和节点。${rows.length ? '勾选的文档会附上标题、链接、版本和正文。' : ''}</p>
       <ul class="compose-files">
@@ -405,6 +464,10 @@
         ${rows.join('')}
       </ul>
       ${groups.join('')}
+      ${remaining.length ? `<details class="compose-add">
+        <summary>选取关联文档 · ${remaining.length}</summary>
+        <p class="hint">点击文档读取并带入正文，可再选择章节。</p>
+        ${remaining.join('')}</details>` : ''}
     </div>`
   }
 
@@ -414,7 +477,7 @@
     const state = drafts.get($('#instruction'))
     const length = bytes(prompt)
     modal(
-      '确认派发 · ' + templates[ctx.mode].title,
+      '确认任务 · ' + templates[ctx.mode].title,
       `<div class="compose">
         <div class="compose-route">
           <div>

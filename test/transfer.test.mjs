@@ -7,12 +7,14 @@ function fixture(values = {}) {
   const storage = {
     keys: async () => [...data.keys()],
     get: async key => data.get(key),
+    delete: async key => data.delete(key),
     set: async (key, value) => data.set(key, value),
   }
   const transfer = createTransfer(storage)
   return {
     data, storage, transfer,
-    preview: value => transfer({ op: 'preview', text: JSON.stringify({ format: 'feishu-desk/1', data: value }) }, 'p'),
+    preview: (value, format = 'feishu-desk/1') =>
+      transfer({ op: 'preview', text: JSON.stringify({ format, data: value }) }, 'p'),
     apply: ({ token }) => transfer({ op: 'apply', token }, 'p'),
   }
 }
@@ -37,6 +39,97 @@ test('自定义模板、栏目、星标、工作区和记录迁移时排除未�
   assert.equal(data.size,5)
   assert.equal(data.get('custom'),'保留')
   await assert.rejects(transfer(action,'to'))
+})
+
+test('多个工作项各自只有一项关联时仍导出旧格式，空附加列表不落盘', async () => {
+  const row = { workspaceId: 'w', name: '本机' }
+  const source = { 'binding:demo:1': row, 'binding:demo:2': { ...row, additional: [] } }
+  const { text, summary } = await fixture(source).transfer({ op: 'export' }, 'p')
+  const clean = { 'binding:demo:1': row, 'binding:demo:2': row }
+  assert.deepEqual(JSON.parse(text), { format: 'feishu-desk/1', data: clean })
+  assert.equal(summary.bindings, 2)
+  for (const format of ['feishu-desk/1', 'feishu-desk/2']) {
+    const target = fixture()
+    await target.apply(await target.preview(clean, format))
+    assert.deepEqual(Object.fromEntries(target.data), clean)
+  }
+})
+
+test('含 12 项关联时导出新版，逐项过滤本机信息，保留顺序和跨工作项的同一工作区', async () => {
+  const [first, ...additional] = Array.from({ length: 12 }, (_, i) => ({ workspaceId: 'w' + i, name: '同名' }))
+  const extra = { fingerprint: 'a'.repeat(64), path: '/private', title: '标题', project: '项目', branch: 'main' }
+  const source = {
+    stars: ['demo:1'], custom: '模板',
+    'binding:demo:1': { ...first, ...extra, additional: additional.map((row) => ({ ...row, ...extra })) },
+    'binding:other:1': { ...first, ...extra },
+  }
+  const clean = {
+    stars: ['demo:1'], custom: '模板',
+    'binding:demo:1': { ...first, additional },
+    'binding:other:1': first,
+  }
+  const { text, summary } = await fixture(source).transfer({ op: 'export' }, 'p')
+  assert.deepEqual(JSON.parse(text), { format: 'feishu-desk/2', data: clean })
+  assert.deepEqual(summary, { bindings: 13, stars: 1, templates: 1, views: 0, records: 0 })
+  // 同时验证导出的文件和直接携带额外字段的文件，导入也必须独立过滤。
+  for (const value of [JSON.parse(text).data, source]) {
+    const { preview, apply, data } = fixture()
+    const plan = await preview(value, 'feishu-desk/2')
+    assert.equal(plan.count, 4)
+    assert.deepEqual(plan.summary, summary)
+    assert.deepEqual(await apply(plan), summary)
+    assert.deepEqual(data.get('binding:demo:1'), first)
+    assert.deepEqual(data.get('extras:demo:1'), additional)
+    assert.deepEqual(JSON.parse((await fixture(Object.fromEntries(data)).transfer({ op: 'export' }, 'p')).text).data, clean)
+  }
+})
+
+test('拒绝重复、超限、嵌套和结构异常的关联，旧版本标记不能携带多关联', async () => {
+  const first = { workspaceId: 'a', name: '甲' }
+  const other = { workspaceId: 'b', name: '乙' }
+  const { preview, data } = fixture()
+  const multiple = { 'binding:demo:1': { ...first, additional: [other] } }
+  await assert.rejects(preview(multiple), /格式/)
+  await assert.rejects(preview(multiple, 'feishu-desk/3'), /格式/)
+  for (const additional of [
+    null, {}, 'b', [null], [[]], [{ name: '缺少标识' }], [{ workspaceId: 'b' }],
+    [{ ...other, workspaceId: ' ' }], [{ ...other, name: '长'.repeat(513) }],
+    [{ ...other, additional: [] }], [{ ...other, additional: [first] }],
+    [{ ...first, name: '改名' }], [other, { ...other, name: '改名' }],
+    Array.from({ length: 12 }, (_, i) => ({ workspaceId: 'w' + i, name: '本机' })),
+  ]) {
+    const invalid = { 'binding:demo:1': { ...first, additional } }
+    await assert.rejects(preview(invalid, 'feishu-desk/2'), /格式/)
+    await assert.rejects(fixture(invalid).transfer({ op: 'export' }, 'p'), /格式/)
+  }
+  assert.equal(data.size, 0)
+})
+
+test('新版备份逐个补齐缺失关联，主项与已核验信息留在本机', async () => {
+  const local = { workspaceId: 'local', name: '本机关联', fingerprint: '保留' }
+  const a = { workspaceId: 'a', name: '甲' }
+  const b = { workspaceId: 'b', name: '乙' }
+  const multiple = { ...a, additional: [b] }
+  const source = { 'binding:demo:1': multiple, 'binding:demo:2': a, 'binding:other:1': multiple }
+  const existing = { 'binding:demo:1': local, 'binding:demo:2': { ...local, additional: [b] } }
+  const { preview, apply, data } = fixture(existing)
+  const plan = await preview(source, 'feishu-desk/2')
+  assert.equal(plan.skipped, 0)
+  assert.equal(plan.count, 3)
+  assert.equal(plan.summary.bindings, 5)
+  assert.deepEqual(await apply(plan), plan.summary)
+  assert.deepEqual(Object.fromEntries(data), {
+    'binding:demo:1': local, 'extras:demo:1': [a, b],
+    'binding:demo:2': local, 'extras:demo:2': [b, a],
+    'binding:other:1': a, 'extras:other:1': [b],
+  })
+  assert.equal((await preview(source, 'feishu-desk/2')).count, 0)
+
+  const fresh = fixture()
+  const pending = await fresh.preview(source, 'feishu-desk/2')
+  fresh.data.set('binding:other:1', local)
+  await assert.rejects(fresh.apply(pending), /记录已变化/)
+  assert.deepEqual(Object.fromEntries(fresh.data), { 'binding:other:1': local })
 })
 
 test('拒绝非法迁移内容和无效工作区关联', async () => {
@@ -224,4 +317,47 @@ test('读取失败时不暴露宿主错误，恢复权限后必须重新预览',
   storage.get = get
   assert.equal((await preview({ custom: '新值' })).skipped, 1)
   assert.deepEqual(Object.fromEntries(data), { custom: '保留' })
+})
+
+test('旧版重存后从二版备份补回附加项，预览后主项或附加项变化均阻止合并', async () => {
+  const key = 'binding:demo:1', extra = 'extras:demo:1'
+  const local = { workspaceId: 'a', name: '当前', fingerprint: '保留' }
+  const missing = { workspaceId: 'b', name: '附加项' }
+  const source = { custom: '新模板', [key]: { workspaceId: 'a', name: '旧名', additional: [missing] } }
+  for (const changed of [null, key, extra]) {
+    const { data, preview, apply } = fixture({ [key]: local })
+    const plan = await preview(source, 'feishu-desk/2')
+    assert.equal(plan.summary.bindings, 1)
+    if (changed) {
+      data.set(changed, changed === key ? { ...local, fingerprint: '其他' } : [missing])
+      await assert.rejects(apply(plan), /记录已变化/)
+      assert.ok(!data.has('custom'))
+    } else {
+      await apply(plan)
+      assert.deepEqual(data.get(key), local)
+      assert.deepEqual(data.get(extra), [missing])
+      assert.equal((await preview(source, 'feishu-desk/2')).count, 0)
+    }
+  }
+})
+
+test('合并超限时拒绝整批预览，写入中断后仅补写剩余关联', async () => {
+  const key = 'binding:demo:2', extra = 'extras:demo:2'
+  const [first, ...additional] = Array.from({ length: 12 }, (_, i) => ({ workspaceId: String(i), name: '示例区' }))
+  const source = { [key]: { ...first, additional } }
+  const full = fixture({ [key]: { workspaceId: 'another', name: '保留' } })
+  await assert.rejects(full.preview(source, 'feishu-desk/2'), /12/)
+  const { storage, data, preview, apply } = fixture()
+  const write = storage.set
+  storage.set = (k, value) => {
+    if (k === extra) throw new Error('模拟写入失败')
+    return write(k, value)
+  }
+  await assert.rejects(apply(await preview(source, 'feishu-desk/2')), /部分记录/)
+  assert.deepEqual(data.get(key), first)
+  storage.set = write
+  const retry = await preview(source, 'feishu-desk/2')
+  assert.equal(retry.summary.bindings, 11)
+  await apply(retry)
+  assert.deepEqual(data.get(extra), additional)
 })

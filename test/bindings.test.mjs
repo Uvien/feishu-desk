@@ -142,3 +142,101 @@ test('在同名新分支启动的会话不能替代旧工作区关联', async ()
   await assert.rejects(api.openSession({ ...target, uid }, 'a'), /不一致/)
   assert.equal(state.calls.some(([method]) => method === 'workspace.open'), false)
 })
+
+test('同一需求可关联两个同名工作区，逐个反查、打开，删除首项后保留其余关联', async () => {
+  const { api, select, state, storage } = fixture()
+  await api.bind(await select('main'), 'main')
+  const input = await select('main')
+  const saved = await api.bind({ ...input, workspaceId: 'w2', operation: 'add' }, 'main')
+  assert.equal(saved.workspaceId, 'w1')
+  assert.equal(saved.additional[0].workspaceId, 'w2')
+  assert.doesNotMatch(JSON.stringify(saved), /fingerprint|\/one|\/two/)
+  await assert.rejects(api.openWorkspace({ token: input.token }, 'main'), /选择/)
+  await assert.rejects(api.openWorkspace({ ...input, workspaceId: 'other' }, 'main'), /选择/)
+  for (const workspaceId of ['w1', 'w2']) {
+    state.focus = workspaceId
+    assert.deepEqual((await api.workspaceItems()).items.map(row => row.id), ['101'])
+    assert.deepEqual(await api.openWorkspace({ ...input, workspaceId }, 'main'), { opened: true })
+  }
+  assert.deepEqual(state.calls.filter(([method]) => method === 'workspace.open').map(([, p]) => p.workspaceId), ['w1', 'w2'])
+  await assert.rejects(api.bind({ ...input, workspaceId: '' }, 'main'), /变化/)
+  const remaining = await api.bind({ ...input, operation: 'remove', previousId: 'w1', workspaceId: '' }, 'main')
+  assert.equal(remaining.workspaceId, 'w2')
+  assert.ok(!('additional' in storage.get('binding:example:101')))
+  assert.deepEqual(await api.openWorkspace({ token: input.token }, 'main'), { opened: true })
+  state.focus = 'w1'
+  assert.deepEqual((await api.workspaceItems()).items, [])
+})
+
+test('变更第二项会让另一面板的旧视图失效，关联与指纹均按工作区独立检查', async () => {
+  const { api, select, state, second } = fixture()
+  await api.bind(await select('a'), 'a')
+  const stale = await select('b')
+  const input = await select('a')
+  await api.bind({ ...input, operation: 'add', workspaceId: second.id }, 'a')
+  await assert.rejects(api.openWorkspace(stale, 'b'), /关联已变化/)
+  await assert.rejects(api.bind({ ...stale, workspaceId: '' }, 'b'), /关联已变化/)
+  second.branch = 'other'
+  state.focus = second.id
+  assert.equal((await api.workspaceItems()).items[0].verified, false)
+  await assert.rejects(api.openWorkspace({ ...input, workspaceId: second.id }, 'a'), /重新选择/)
+  assert.deepEqual(await api.openWorkspace(input, 'a'), { opened: true })
+  const choices = await api.workspaceChoices(input, 'a')
+  assert.deepEqual(choices.verifyIds, [second.id])
+  const update = { ...input, targetVersion: choices.targetVersion, previousId: second.id }
+  await assert.rejects(api.bind(update, 'a'), /已关联/)
+  const next = await api.bind({ ...update, workspaceId: second.id }, 'a')
+  assert.equal(next.additional[0].branch, 'other')
+  assert.deepEqual((await api.workspaceChoices(input, 'a')).verifyIds, [])
+})
+
+test('附加工作区可返回本需求会话，不会聚焦首项的终端', async () => {
+  const { api, select, orca, state } = fixture()
+  await api.bind(await select('a'), 'a')
+  const input = await select('a')
+  await api.bind({ ...input, workspaceId: 'w2', operation: 'add' }, 'a')
+  const workspace = localWorkspaces(state.rows).get('w2')
+  await createActivity(orca).record({ item: ref, workspace, agent: 'example', terminalId: 't' })
+  const [{ uid }] = await api.activity()
+  assert.deepEqual(await api.openSession({ token: input.token, uid }, 'a'), { focused: true })
+  assert.deepEqual(state.calls.filter(([name]) => name === 'workspace.open'), [['workspace.open', { workspaceId: 'w2' }]])
+})
+
+test('重复、超过上限或未指定要替换的工作区时，不修改原关联', async () => {
+  const { api, select, state, first, storage } = fixture()
+  state.rows = Array.from({ length: 13 }, (_, index) => ({ ...first, id: 'id' + index, path: '/repo/' + index }))
+  for (const row of state.rows.slice(0, 12)) {
+    const input = await select('a')
+    await api.bind({ ...input, operation: 'add', workspaceId: row.id }, 'a')
+  }
+  const input = await select('a')
+  const before = structuredClone([...storage])
+  await assert.rejects(api.bind({ ...input, operation: 'add', workspaceId: 'id12' }, 'a'), /12/)
+  await assert.rejects(api.bind({ ...input, workspaceId: 'id12' }, 'a'), /关联已变化/)
+  await assert.rejects(api.bind({ ...input, previousId: 'id1', workspaceId: 'id2' }, 'a'), /已关联/)
+  assert.deepEqual([...storage], before)
+})
+
+test('回退单关联版本后重存或删除主项，重新升级仍能反查、打开和导出附加项', async () => {
+  const { api, select, storage, state, orca } = fixture()
+  await api.bind(await select('a'), 'a')
+  await api.bind({ ...await select('a'), operation: 'add', workspaceId: 'w2' }, 'a')
+  const key = 'binding:example:101'
+  const primary = storage.get(key)
+  assert.ok(!Object.hasOwn(primary, 'additional'))
+  const restored = handlers(orca, { project: { detail: async () => ({ ...ref, description: '' }) } }, {})
+  storage.set(key, { ...primary, name: '旧版已重存' })
+  const reopened = await restored.detail({ ref }, 'b')
+  assert.equal(reopened.saved.name, '旧版已重存')
+  assert.equal(reopened.saved.additional[0].workspaceId, 'w2')
+  storage.delete(key)
+  state.focus = 'w2'
+  assert.equal((await restored.workspaceItems()).items[0].verified, true)
+  const { token, saved } = await restored.detail({ ref }, 'c')
+  assert.equal(saved.workspaceId, 'w2')
+  assert.equal((await restored.openWorkspace({ token }, 'c')).opened, true)
+  const file = await restored.transfer({ op: 'export' }, 'c')
+  assert.equal(JSON.parse(file.text).data[key].workspaceId, 'w2')
+  await restored.bind({ token, operation: 'remove', previousId: 'w2', workspaceId: '' }, 'c')
+  assert.equal(storage.size, 0)
+})

@@ -294,3 +294,14 @@ test('配置和预览之间同名换路径或目标消失时，不产生票据',
   assert.deepEqual(await prepare({ ...input, fingerprint }, 'panel'), { workspaceChanged: true })
   assert.equal(state.launches.length, 0)
 })
+
+test('唯一默认 Agent 优先，多个默认项或没有默认项时沿用本机顺序', async () => {
+  const { targets, state } = fixture()
+  const ids = async () => (await targets()).agents.map(a => a.id)
+  state.installed = [{ id: 'a' }, { id: 'b', default: true }, { id: 'c' }]
+  assert.deepEqual(await ids(), ['b', 'a', 'c'])
+  state.installed[2].default = true
+  assert.deepEqual(await ids(), ['a', 'b', 'c'])
+  state.installed = [{ id: 'a' }, { id: 'b' }]
+  assert.deepEqual(await ids(), ['a', 'b'])
+})

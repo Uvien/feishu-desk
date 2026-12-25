@@ -18,7 +18,7 @@ const sections = [
 const instruction = '逐条列出需要补充的用例'
 
 /** 只替换外部命令和宿主，选段、预览与派发都经过安装包的真实处理逻辑。 */
-async function selectFirst(t) {
+async function mount(t, nodes = [null]) {
   const storage = new Map(), launches = [], errors = []
   const item = { work_item_id: 101, work_item_name: '库存检查', work_item_type_key: 'story' }
   const ws = { id: 'w', name: '示例区', kind: 'worktree', hostId: 'local', path: '/sample', branch: 'main' }
@@ -32,11 +32,14 @@ async function selectFirst(t) {
     }
     if (program === 'meegle' && args[0] === 'auth') return { authenticated: true }
     if (program === 'meegle' && args[0] === 'mywork') {
-      return { total: 1, list: [{ project_key: 'demo', work_item_info: item }] }
+      return { total: nodes.length, list: nodes.map(node_name => ({
+        project_key: 'demo', work_item_info: item, node_info: { node_name },
+      })) }
     }
     if (program === 'meegle' && args[0] === 'workitem') {
       return {
         work_item_attribute: { ...item, owned_project: { key: 'demo' } },
+        work_item_current_node: nodes.map(name => ({ name })),
         work_item_fields: [{ key: 'description', value: 'https://example.feishu.cn/docx/One' }],
       }
     }
@@ -78,6 +81,12 @@ async function selectFirst(t) {
   await page.addInitScript(() => { window.orca = { plugin: { request: window.requestPlugin } } })
   const click = name => page.locator('[data-do="' + name + '"]:visible').first().click()
   await page.goto(url)
+  return { page, click, launches, storage, reads: () => revision }
+}
+
+async function selectFirst(t) {
+  const fixture = await mount(t)
+  const { page, click } = fixture
   await page.locator('[data-wb="page:inbox"]:visible').first().click()
   await click('doc')
   const reader = page.locator('#readerSections')
@@ -88,7 +97,7 @@ async function selectFirst(t) {
   await click('include')
   await page.locator('#drawer').waitFor({ state: 'hidden' })
   assert.ok(await page.isChecked('#docrows [data-select="0"]'))
-  return { page, click, launches, storage }
+  return fixture
 }
 
 /** 返回修改时组件可能已经展开，避免再次点击把选项收起。 */
@@ -157,4 +166,51 @@ test('刷新对比后清除旧版部分选择，未经重新勾选的新版正�
   assert.deepEqual(documents(prompt), [])
   assert.doesNotMatch(prompt, /已下架商品|新版独有内容/)
   assert.equal(launches.length, 0)
+})
+
+test('首页直达交接，按需读取并选段，快捷键只生成预览', async t => {
+  const { page, click, launches, reads } = await mount(t)
+  await page.setViewportSize({ width: 320, height: 740 })
+  await page.click('.td-row .quick-handoff')
+  await page.fill('#instruction', instruction)
+  await page.click('.compose-add summary')
+  assert.equal(reads(), 0)
+  await page.click('[data-add-doc="0"]')
+  const picker = page.locator('[data-compose-sections="0"]')
+  await expand(picker)
+  assert.equal(reads(), 1)
+  assert.ok(await page.isDisabled('[data-do="review"]'))
+  await picker.locator('[data-section-none]').click()
+  await picker.locator('[data-section-index="2"]').check()
+  assert.equal(await page.inputValue('#instruction'), instruction)
+  await page.keyboard.press('Meta+Enter')
+  const prompt = await page.textContent('.prompt')
+  assert.equal(documents(prompt)[0].正文.trim(), sections[2])
+  await page.keyboard.press('Meta+Enter')
+  await page.keyboard.press('Control+Enter')
+  assert.equal(launches.length, 0)
+  await click('send')
+  await page.locator('#drawer').waitFor({ state: 'hidden' })
+  assert.deepEqual(launches, [{ workspaceId: 'w', agent: 'demo', prompt }])
+})
+
+test('同一工作项的两个待办分别进入配置和预览，保留全部节点和所选节点', async t => {
+  const nodes = ['客户端开发', '服务端开发']
+  const { page, click, launches } = await mount(t, nodes)
+  for (const node of nodes) {
+    await page.click('#desk-tabs [data-wb="page:overview"]')
+    await page.locator('#todayFocus,.td-row').filter({ hasText: node }).locator('[data-do="handoff"]').click()
+    await page.locator('.compose-node').filter({ hasText: node }).waitFor()
+    await click('review')
+    const prompt = await page.textContent('.prompt')
+    const item = JSON.parse(prompt.split('<外部资料>\n')[1].split('\n</外部资料>')[0]).工作项
+    assert.equal(item.所选待办节点, node)
+    assert.equal(item.节点, nodes.join('、'))
+    assert.equal(await page.innerText('.compose-node'), '所选待办节点 · ' + node)
+    await page.keyboard.press('Escape')
+    await click('reload')
+    await page.locator('#detail .properties').filter({ hasText: '所选待办节点' + node }).waitFor()
+    assert.equal(await page.locator('.current .stage').innerText(), node)
+  }
+  assert.deepEqual(launches, [])
 })

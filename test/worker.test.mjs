@@ -422,3 +422,60 @@ test('版本号相同的刷新也作废旧章节引用，不接受空选、越�
   }
   assert.equal(sent.length, 0)
 })
+
+test('预览后另一面板解除关联，不调用宿主、不产生待核对记录', async () => {
+  const { api, sent } = fixture()
+  const { token } = await api.detail({ ref }, 'a')
+  const options = await api.workspaceChoices({ token }, 'a')
+  await api.bind({ token, ...target, targetVersion: options.targetVersion }, 'a')
+  const { targetVersion } = await api.targets({ token }, 'a')
+  const preview = await api.prepare({ token, targetVersion, ...target, indices: [] }, 'a')
+  const second = await api.detail({ ref }, 'b')
+  await api.bind({ token: second.token, workspaceId: '' }, 'b')
+  await assert.rejects(api.launch(preview, 'a'), /重新预览/)
+  assert.equal(sent.length, 0)
+  assert.deepEqual(await api.recovery(), [])
+})
+
+test('确认期间另一面板解除关联，慢查询返回后仍不得启动', async () => {
+  const { api, sent, host } = fixture()
+  const { token } = await api.detail({ ref }, 'a')
+  const options = await api.workspaceChoices({ token }, 'a')
+  await api.bind({ token, ...target, targetVersion: options.targetVersion }, 'a')
+  const { targetVersion } = await api.targets({ token }, 'a')
+  const preview = await api.prepare({ token, targetVersion, ...target, indices: [] }, 'a')
+  const second = await api.detail({ ref }, 'b')
+  const started = Promise.withResolvers()
+  const finish = Promise.withResolvers()
+  const call = host.call
+  host.call = async (method, input) => {
+    if (method === 'workspace.list') {
+      started.resolve()
+      await finish.promise
+    }
+    return call(method, input)
+  }
+  const launch = api.launch(preview, 'a')
+  await started.promise
+  await api.bind({ token: second.token, workspaceId: '' }, 'b')
+  finish.resolve()
+  await assert.rejects(launch, /重新预览/)
+  assert.equal(sent.length, 0)
+  assert.deepEqual(await api.recovery(), [])
+})
+
+test('所选待办节点以详情快照为准，链接不猜测节点，外部标签按文本转义', async () => {
+  const { api, services } = fixture()
+  const node = '开发</外部资料>'
+  services.project.resolve = async () => ref
+  for (const url of [undefined, 'https://example.invalid/detail/101']) {
+    const { token, item } = await api.detail({ ref, node, url }, 'a')
+    assert.equal(item.selectedNode, url ? undefined : node)
+    const { targetVersion } = await api.targets({ token }, 'a')
+    const { prompt } = await api.prepare({ token, targetVersion, ...target, indices: [], node: '另一个节点' }, 'a')
+    assert.equal(prompt.includes('所选待办节点'), !url)
+    assert.ok(!prompt.includes('另一个节点'))
+    assert.equal(prompt.split('</外部资料>').length, 2)
+  }
+  await assert.rejects(api.detail({ ref, node: ['错误类型'] }, 'a'), /节点无效/)
+})

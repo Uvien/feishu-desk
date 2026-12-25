@@ -110,12 +110,33 @@
 #drawer[data-kind='choose'] .compose {
   gap: 12px;
 }
+.compose-bound {
+  padding: 9px 12px;
+  border-radius: var(--radius);
+  background: var(--soft);
+  font-size: 13px;
+}
+.compose-bound span {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  margin-bottom: 3px;
+}
+.compose-pick-note,
+.compose-targets + #ws-summary,
+.compose-pick-note + #ws-summary {
+  margin-top: -8px;
+}
 #ws-summary {
   padding: 9px 12px;
   border-radius: var(--radius);
   background: var(--wash);
   color: var(--accent);
   overflow-wrap: anywhere;
+}
+#ws-summary.verify {
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 9%, var(--bg));
 }
 .compose-main {
   display: grid;
@@ -286,6 +307,12 @@
   font-size: 12px;
   margin-top: 2px;
 }
+.compose-node {
+  margin-bottom: 7px;
+  font-size: 13px;
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
 .compose-risk {
   padding-left: 10px;
   color: var(--warn);
@@ -452,4 +479,41 @@
   margin-top: 3px;
   overflow-wrap: anywhere;
   color: var(--accent);
+}
+
+.compose-add {
+  margin-top: 10px;
+  font-size: 13px;
+}
+.compose-add summary {
+  color: var(--accent);
+  font-weight: 550;
+  padding-block: 4px;
+}
+.compose-add button {
+  display: flex;
+  width: 100%;
+  justify-content: start;
+  text-align: left;
+  margin-top: 4px;
+  background: var(--soft);
+}
+.compose-add svg {
+  flex: none;
+  color: var(--accent);
+}
+#instruction {
+  height: 112px;
+}
+[data-do='review'] kbd {
+  background: transparent;
+  color: inherit;
+  border-color: #ffffff52;
+  white-space: nowrap;
+  font: 11px var(--mono);
+}
+@media (max-width: 465px) {
+  [data-do='review'] kbd {
+    display: none;
+  }
 }

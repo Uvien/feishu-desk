@@ -29,7 +29,9 @@ function mount(data = {}) {
     },
   }
   const clear = {}, empty = {}, status = {}
+  const handoff = { setAttribute(key, value) { this[key] = value } }
   const controls = {
+    '#finder-handoff': handoff,
     '[data-finder="query"]': input, '[data-finder="clear"]': clear,
     '#finder-results': list, '.finder-empty': empty, '#finder-status': status,
   }
@@ -39,7 +41,7 @@ function mount(data = {}) {
     onclose() { input.isConnected = false },
   }
   const document = { getElementById: (id) => id === 'drawer' && drawer }
-  runInNewContext(source, { window, document, requestAnimationFrame: (fn) => frames.push(fn) })
+  runInNewContext(source, { window, document, navigator: { platform: 'MacIntel' }, requestAnimationFrame: (fn) => frames.push(fn) })
   const action = (name) => (value) => {
     assert.equal(drawer.open, false)
     assert.equal(input.isConnected, false)
@@ -54,6 +56,7 @@ function mount(data = {}) {
       drawer.open = true
     },
     navigate: action('page'), openView: action('view'), openItem: action('item'),
+    quickHandoff: (item, url) => action('handoff')(item ?? url),
     openRecord: action('record'), openLink: action('link'),
   })
   function search(text, event = {}) {
@@ -77,7 +80,7 @@ function mount(data = {}) {
     assert.equal(frames.length, 0)
     return calls
   }
-  return { input, list, clear, empty, status, drawer, calls, search, key, finish }
+  return { input, list, clear, empty, status, handoff, drawer, calls, search, key, finish }
 }
 
 test('空查找给出分组预览，输入时查全部待办，保留原对象和长单号', () => {
@@ -212,4 +215,26 @@ test('详情链接只在确认后完整交付，拒绝伪造域名、凭据、�
   assert.deepEqual(ui.calls, [])
   ui.key('Enter')
   assert.deepEqual(ui.finish(), [['link', url]])
+})
+
+test('交接只对工作项和详情链接生效，忽略输入法和长按事件', () => {
+  const item = { id: '1', title: '查找示例' }
+  const ui = mount({ items: [item], records: [{ id: '1', title: '同一条会话' }] })
+  assert.equal(ui.handoff.hidden, false)
+  ui.key('ArrowDown')
+  assert.equal(ui.handoff.hidden, true)
+  ui.key('Enter', { ctrlKey: true })
+  assert.ok(ui.drawer.open)
+  ui.key('ArrowUp')
+  ui.key('Enter', { metaKey: true, isComposing: true })
+  ui.key('Enter', { metaKey: true, repeat: true })
+  assert.ok(ui.drawer.open)
+  ui.key('Enter', { metaKey: true })
+  assert.deepEqual(ui.finish(), [['handoff', item]])
+
+  const link = 'https://example.feishu.cn/example/story/detail/101'
+  const active = mount()
+  active.search(link)
+  active.handoff.onclick()
+  assert.deepEqual(active.finish(), [['handoff', link]])
 })

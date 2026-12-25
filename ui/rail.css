@@ -3,7 +3,8 @@ body{flex-direction:row;--rail-size:clamp(194px,16.4vw,232px)}
 #deskBody{min-width:0;flex:1;display:flex;flex-direction:column;overflow:hidden}
 #railScroll{overflow:auto;flex:1;padding:11px 12px 19px;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
 .rail-brand{height:64px;padding:0 20px;display:flex;align-items:center;flex:none}
-.rail-brand .brand{font-size:18px;font-weight:670;letter-spacing:-.45px;white-space:nowrap}
+.rail-brand .brand{min-width:0;font-size:18px;font-weight:670;letter-spacing:-.45px;white-space:nowrap}
+.rail-brand .brand span{min-width:0;text-overflow:ellipsis;overflow:hidden}
 .rail-label{font-size:12px;font-weight:520;color:var(--muted);margin:7px 11px 12px}
 #desk-tabs{display:grid;grid-template-columns:minmax(0,1fr);gap:4px}
 #desk-tabs button span{min-width:0;text-overflow:ellipsis;overflow:hidden}
@@ -130,7 +131,6 @@ button.collection-open:hover{background:none;color:var(--accent)}
  .viewbar{gap:0}
  #filters{gap:5px}
  #query{font-size:12px}
- .td-page .td-head h1{font-size:18px}
  .entry .id{max-width:83px}
  .bottom-meta .stage{max-width:50%}
  .content{padding-inline:12px}
