@@ -13,12 +13,14 @@
   const caption = (v) => (typeof v === 'string' || Number.isFinite(v) ? clip(String(v), 300).trim() : '')
 
   /** 括号按深度配对，缺少右括号时停止扫描，避免残缺链接反复遍历整行。 */
-  function linkText(text) {
+  function linkText(text, target) {
     const link = /!?\[((?:[^\[\]]|\[[^\[\]]*\])*)\](?:\(|\[[^\[\]]*\])/g
     const parts = []
     let last = 0
     for (let match; (match = link.exec(text));) {
+      let url
       if (match[0].endsWith('(')) {
+        const start = link.lastIndex
         let depth = 1
         while (depth && link.lastIndex < text.length) {
           const ch = text[link.lastIndex++]
@@ -27,32 +29,64 @@
           else if (ch === ')') depth--
         }
         if (depth) break
+        url = text.slice(start, link.lastIndex - 1).trim()
+          .replace(/\s+["'][^"']*["']$/, '').replace(/^<(.+)>$/, '$1')
       }
       const name = match[1].trim()
-      const fallback = match[0].startsWith('!') ? '〔图片〕' : '〔文档链接〕'
-      parts.push(text.slice(last, match.index), name && !/^https?:\/\//i.test(name) ? name : fallback)
+      const image = match[0].startsWith('!')
+      const fallback = image ? '〔图片〕' : '〔文档链接〕'
+      const plain = name && !/^https?:\/\//i.test(name) ? name : fallback
+      parts.push(text.slice(last, match.index), url && target ? target(url, name, image) : plain)
       last = link.lastIndex
     }
     return parts.join('') + text.slice(last)
   }
 
-  function labels(text) {
+  function labels(text, target) {
     let value = text
-      .replace(/<!--[^<>]*-->|<\/?a(?:\s[^<>]*)?>/gi, '')
-      .replace(/<https?:\/\/[^<>|\s]+\|([^<>]*)>|\[([^\[\]|]+)\|https?:\/\/[^\[\]]+\]/gi, (_, a, b) => a || b)
-    // 图片可以嵌套在链接文字里。
-    if (value.includes(']')) value = linkText(linkText(value))
-    return value.replace(/<?https?:\/\/[^\s<>"'，。；、！？（）【】]+>?/gi, '〔文档链接〕')
+      .replace(/<!--[^<>]*-->/g, '')
+      .replace(/<a\b[^<>]*?\shref\s*=\s*["']([^"'<>]+)["'][^<>]*>([^<>]*)<\/a>/gi,
+        (_, url, label) => target ? target(url.replaceAll('&amp;', '&'), label) : label)
+      .replace(/<\/?a(?:\s[^<>]*)?>/gi, '')
+      .replace(/<(https?:\/\/[^<>|\s]+)\|([^<>]*)>|\[([^\[\]|]+)\|(https?:\/\/[^\[\]]+)\]/gi,
+        (_, a, b, c, d) => target ? target(a || d, b || c) : b || c)
+    if (value.includes(']')) value = linkText(linkText(value, target), target)
+    if (!target) return value.replace(/<?https?:\/\/[^\s<>"'，。；、！？（）【】]+>?/gi, '〔文档链接〕')
+    return value.replace(/https?:\/\/[^\s<>"'，。；、！？（）【】\0]+/gi, raw => {
+      // 句尾右括号不属于地址，路径自身成对的括号仍需保留。
+      let url = raw.replace(/[.,;:!?*]+$/, '')
+      const extra = (url.match(/\)/g)?.length || 0) - (url.match(/\(/g)?.length || 0)
+      const closing = url.match(/\)+$/)?.[0].length || 0
+      if (extra > 0 && closing) url = url.slice(0, -Math.min(extra, closing))
+      return target(url, url) + raw.slice(url.length)
+    })
   }
 
-  /** 用输入中不存在的标记隔离行内代码，链接和粗体可跨代码片段排版。 */
-  function inline(text) {
+  /** 代码和链接先占位，避免 Markdown 标记改变 URL 或再次解析生成的控件。 */
+  function formatInline(text, links) {
     const snippets = []
-    const raw = text.replaceAll('\0', '\uFFFD').replace(/`([^`\n]+)`/g, (_, value) => {
-      snippets.push(escape(value))
-      return '\0' + (snippets.length - 1) + '\0'
-    })
-    const formatted = escape(labels(raw)).replace(
+    const slot = (html, text) => '\0' + (snippets.push({ html, text }) - 1) + '\0'
+    const raw = text.replaceAll('\0', '\uFFFD').replace(/`([^`\n]+)`/g, (_, value) =>
+      slot('<code>' + escape(value) + '</code>', value))
+
+    function target(url, name, image = false) {
+      // 外层链接包着图片时优先保留图片操作，避免嵌套按钮。
+      if (name.includes('![')) return name
+      const label = name.replace(/\0(\d+)\0/g, (_, i) => snippets[i].text)
+      const parsed = url.length <= 8192 && /^https:\/\/[^/?#]/i.test(url) &&
+        !/[\s\\\x00-\x1f<>"']/.test(url) && URL.parse(url)
+      if (!parsed || parsed.username || parsed.password) {
+        const plain = label || (image ? '〔图片〕' : url)
+        return slot(escape(plain), plain)
+      }
+      const index = links.targets.push(url) - 1
+      const preview = links.images.has(url)
+      const title = preview ? '查看项目图片' : '打开 ' + parsed.host
+      const caption = preview ? '查看图片' + (label && label !== url ? ' · ' + label : '')
+        : image ? '打开图片 · ' + parsed.host : label || url
+      return slot(`<button type="button" class="desc-link${preview ? ' desc-image' : ''}" data-do="description-link" data-index="${index}" title="${escape(title)}">${escape(caption)}</button>`, caption)
+    }
+    const formatted = escape(labels(raw, links && target)).replace(
       /\*\*([^*\n]+)\*\*|__([^_\n]+)__|~~([^~\n]+)~~|\*(?![\s*])([^*\n]*[^\s*])\*/g,
       (_, stars, under, del, em) => {
         if (em) return '<em>' + em + '</em>'
@@ -65,11 +99,11 @@
         /【(图片|附件|画板|视频|音频|嵌入表格)未展开(?:，需在原文查看)?】/g,
         '<span class="reader-missing">$1未展开</span>',
       )
-      .replace(/\0(\d+)\0/g, (_, i) => '<code>' + snippets[i] + '</code>')
+      .replace(/\0(\d+)\0/g, (_, i) => snippets[i].html)
   }
 
   /** 使用缩进栈处理混排列表，限制极端缩进带来的 DOM 深度。 */
-  function list(lines, from, html) {
+  function list(lines, from, html, inline) {
     const stack = []
     const close = () => html.push('</li></' + stack.pop().tag + '>')
     let i = from
@@ -109,7 +143,7 @@
   }
 
   /** 兼容带分隔行的 Markdown 表格和导出后没有表头的连续竖线行。 */
-  function table(lines, from, html, budget) {
+  function table(lines, from, html, budget, inline) {
     const first = cells(lines[from])
     const second = cells(lines[from + 1])
     if (first.length > 32 || first.length !== second.length) return from
@@ -150,7 +184,8 @@
   }
 
   /** 先限制输入规模，再逐块生成排版。预览标题由弹层承载，详情保留全部标题。 */
-  function markup(text, title = '', partial = false, summary = '') {
+  function markup(text, { title = '', partial = false, summary = '', links } = {}) {
+    const inline = value => formatInline(value, links)
     const source = typeof text === 'string' ? text : ''
     const lines = clip(source, MAX_TEXT)
       .replace(/^\uFEFF/, '')
@@ -189,7 +224,7 @@
         html.push('<hr>')
         i++
       } else if (ITEM.test(lines[i])) {
-        i = list(lines, i, html)
+        i = list(lines, i, html, inline)
       } else if (line.startsWith('>')) {
         const quote = []
         while (i < lines.length && /^\s*>/.test(lines[i]))
@@ -197,7 +232,7 @@
         html.push('<blockquote>', quote.join('<br>'), '</blockquote>')
       } else {
         if (line.includes('|') && lines[i + 1]?.includes('|')) {
-          const next = table(lines, i, html, budget)
+          const next = table(lines, i, html, budget, inline)
           if (next > i) {
             i = next
             continue
@@ -455,7 +490,7 @@
       ${reset ? '<p class="hint caution" role="status">旧选段已取消，请核对新版后重新选择。</p>' : ''}
       <div id="readerSections"></div>
       ${comparison(doc?.diff, revision, esc)}
-      <div class="copy">${markup(doc?.content, title, doc?.truncated, summary)}</div>
+      <div class="copy">${markup(doc?.content, { title, partial: doc?.truncated, summary })}</div>
     </div>`
     const id = Number.isSafeInteger(index) && index >= 0 ? String(index) : ''
     const attr = `type="button" data-index="${id}"${id ? '' : ' disabled'}`

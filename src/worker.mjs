@@ -6,6 +6,7 @@ import { createActivity } from './activity.mjs'
 import { createRecovery } from './recovery.mjs'
 import { randomUUID } from 'node:crypto'
 import { createServices, runCli, diagnostics } from './services.mjs'
+import { imageHandler, projectImages } from './images.mjs'
 import { extractDocuments, diffText } from './documents.mjs'
 import { createBindings, bindingLabel } from './bindings.mjs'
 import { bindingEntries } from './binding-store.mjs'
@@ -147,22 +148,25 @@ export function handlers(orca, services = createServices(), dispatch = createDis
           throw new Error('待办节点无效，请刷新列表。')
         const item = !url && node?.trim() ? { ...detail, selectedNode: node } : detail
         const links = extractDocuments(item.description)
+        const images = projectImages(item.description)
         const saved = await bindings.read(item)
         if (opening.get(panel) !== token) throw new Error(EXPIRED)
         if (!sessions.has(panel) && sessions.size >= 12) sessions.delete(sessions.keys().next().value)
-        const session = { token, item, links, saved, cache: new Map(), expires: Date.now() + 30 * 60_000 }
+        const session = { token, item, links, images, saved, cache: new Map(), expires: Date.now() + 30 * 60_000 }
         sessions.set(panel, session)
         setTimeout(() => {
           if (sessions.get(panel)?.token === token) sessions.delete(panel)
         }, 30 * 60_000).unref()
-        return { token, item, links, saved: bindingLabel(saved) }
+        return { token, item, links, images, saved: bindingLabel(saved) }
       } finally {
         if (opening.get(panel) === token) opening.delete(panel)
       }
     },
+    image: imageHandler(current, services.image),
     async document({ token, index }, panel) {
       const s = current(panel, token)
       if (!Number.isInteger(index) || !s.links[index]) throw new Error('文档不在本次工作项中。')
+      if (s.links[index].kind === 'sheets') throw new Error('电子表格请在飞书中打开。')
       const previous = s.cache.get(index)
       const doc = await services.documents.fetch(s.links[index].url)
       if (current(panel, token) !== s || previous !== s.cache.get(index)) throw new Error(EXPIRED)

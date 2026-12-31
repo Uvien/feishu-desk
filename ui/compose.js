@@ -449,7 +449,7 @@
     }
     const listed = new Set(files.map(f => f.index))
     const remaining = editable ? docs.flatMap(({ link, doc }, index) => {
-      if (listed.has(index)) return []
+      if (listed.has(index) || link.kind === 'sheets') return []
       const name = doc?.title || link.title || '关联文档 ' + (index + 1)
       return [`<button type="button" data-add-doc="${index}">${icon('plus', 14)}
         <span>${esc(name)}</span></button>`]
