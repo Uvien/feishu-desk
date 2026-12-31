@@ -138,15 +138,18 @@
       'help',
     )
   }
-  async function external(url) {
+  async function external(url, fromDescription = false) {
     if (demo) return notice('演示数据没有外部链接。')
-    if (!/^https:\/\/([a-z0-9-]+\.)*(feishu\.cn|meegle\.com|larksuite\.com|larkoffice\.com)\//i.test(url))
+    const parsed = URL.parse(url)
+    if (!parsed || parsed.protocol !== 'https:' || parsed.username || parsed.password ||
+        (!fromDescription && !/(^|\.)(feishu\.cn|meegle\.com|larksuite\.com|larkoffice\.com)$/i.test(parsed.host)))
       return notice('不支持这个地址。')
     if (!window.orca.shell?.openExternal) return notice('请在 Orca 桌面端打开链接。')
     try {
-      if (!(await window.orca.shell.openExternal(url))?.opened) notice('链接未打开，可稍后重试。')
+      const result = await window.orca.shell.openExternal(url)
+      if (!result?.opened && result?.reason !== 'cancelled') notice('链接未打开，可稍后重试。')
     } catch {
-      notice('未能打开飞书链接，请重试。')
+      notice('未能打开链接，请重试。')
     }
   }
   const key = (i) => i.projectKey + ':' + i.id
@@ -540,12 +543,77 @@
     }
   }
   function fileIcon(kind) {
+    if (kind === 'sheets') return `<svg class="file-icon" width="29" height="32" viewBox="0 0 30 34" fill="none" aria-hidden="true">
+      <rect x="3" y="3" width="24" height="28" rx="4" fill="#15986c"/><path d="M8 10h14v14H8zM8 15h14M8 20h14M14 10v14" stroke="white" stroke-width="1.6"/></svg>`
     const book = kind === 'wiki'
     return `<svg class="file-icon" width="29" height="32" viewBox="0 0 30 34" fill="none" aria-hidden="true">${
       book
         ? '<rect x="3" y="3" width="24" height="28" rx="4.6" fill="#8366de"/><path d="M8 3v25M6 28h18" stroke="#d9cbff" stroke-width="1.8"/><path d="M13 10h9m-9 5h6" stroke="#fff" stroke-width="2" stroke-linecap="round"/>'
         : '<path d="M4 6q0-4 4-4h10l8 8v18q0 4-4 4H8q-4 0-4-4z" fill="#4586ec"/><path d="M17 2v6q0 3 3 3h6" fill="#bbd8ff"/><path d="M10 16h10m-10 5h10m-10 5h6" stroke="white" stroke-width="1.7" stroke-linecap="round"/>'
     } </svg>`
+  }
+  /** 先显示可关闭的弹层。换单或关闭后不再请求后续分块，也不覆盖新弹层。 */
+  async function viewImage(session, index) {
+    modal('工作项图片', '<div class="image-stage hint" role="status">正在读取图片…</div>',
+      '<button class="secondary" id="saveImage" disabled>另存为</button>', '', 'image')
+    const stage = drawer.querySelector('.image-stage')
+    const save = $('saveImage')
+    const active = () => drawer.open && stage.isConnected && data === session
+    try {
+      let cursor, type
+      const chunks = []
+      do {
+        const part = await rpc('image', { token: session.token, index, ...(cursor && { cursor }) })
+        if (!active()) return
+        chunks.push(part.chunk)
+        cursor = part.cursor
+        type = part.type
+      } while (cursor)
+      const base64 = chunks.join('')
+      const mimeType = 'image/' + type
+      const img = new Image()
+      img.alt = '工作项图片 ' + (index + 1)
+      if (!['png', 'jpeg', 'gif', 'webp'].includes(type)) throw new Error('图片格式不支持。')
+      const source = `data:${mimeType};base64,${base64}`
+      img.src = source
+      await img.decode()
+      if (!active()) return
+      stage.removeAttribute('role')
+      const zoom = document.createElement('button')
+      zoom.title = '查看原始尺寸'
+      zoom.setAttribute('aria-pressed', 'false')
+      zoom.onclick = () => {
+        const enlarged = stage.classList.toggle('original')
+        zoom.title = enlarged ? '适应窗口' : '查看原始尺寸'
+        zoom.setAttribute('aria-pressed', String(enlarged))
+      }
+      zoom.append(img)
+      stage.replaceChildren(zoom)
+      $('modalLabel').textContent = `工作项图片 · ${img.naturalWidth} × ${img.naturalHeight}`
+      save.disabled = false
+      save.onclick = async () => {
+        if (!window.orca.files?.saveAs) return notice('请在 Orca 桌面端保存图片。')
+        save.disabled = true
+        try {
+          const binary = atob(base64)
+          const bytes = new Uint8Array(binary.length)
+          for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
+          const suggestedName = `attachment-${session.item.id}-${index + 1}.${type}`
+          const result = await window.orca.files.saveAs({ suggestedName, mimeType, data: bytes.buffer })
+          if (active() && result?.status === 'saved') save.textContent = '已保存'
+        } catch {
+          if (active()) notice('图片保存失败，请重试。')
+        } finally {
+          save.disabled = false
+        }
+      }
+    } catch (err) {
+      if (!active()) return
+      stage.textContent = err.name === 'EncodingError' ? '图片无法解码，请在飞书项目中查看。' : err.message
+      const footer = drawer.querySelector('.foot')
+      if (session.item.url) footer.innerHTML = '<button class="secondary" data-do="source">在飞书项目中打开</button>'
+      else footer.hidden = true
+    }
   }
   function detail() {
     const item = data.item
@@ -555,9 +623,9 @@
       projectName: item.projectName || selected?.projectName,
       node: item.node || selected?.node,
     }
-    const description = String(i.description || '')
-      .replace(/<!--[^<>]*-->/g, '')
-      .trim()
+    const description = String(i.description || '').trim()
+    data.descriptionTargets = []
+    const links = { targets: data.descriptionTargets, images: new Set(data.images) }
     const next = `<button id="prev" data-do="prev" aria-label="上一项" title="上一项 (K)" class="symbol">${icon('up')}</button><button id="next" data-do="next" aria-label="下一项" title="下一项 (J)" class="symbol">${icon('down')}</button>`
     $('detail').innerHTML = `<div class="content">
  <div class="trail line">${backButton}<div class="trailpath line grow"><span class="ellipsis">${esc(i.projectName || '飞书项目')}</span><span class="sep">/</span>
@@ -578,7 +646,7 @@
   </div>
  </div>
  <div class="block intro"><div class="line"><h3>工作项描述</h3></div>
- <div id="desc" class="desc">${description ? reader.markup(description) : '<p class="hint">此工作项未填写描述</p>'}</div>
+ <div id="desc" class="desc">${description ? reader.markup(description, { links }) : '<p class="hint">此工作项未填写描述</p>'}</div>
  <button class="smallbtn" data-do="expand" hidden aria-expanded="false" id="expand">展开全文 ${icon('down', 14)}</button></div>
  <div class="block docs-block"><div class="line group-title"><h3>关联文档 <small>${docs.length}</small></h3><div class="grow"></div><button class="smallbtn" id="selection" data-do="select-all"></button></div>
  <div id="docrows"></div></div>
@@ -681,6 +749,7 @@
     const el = $('desc')
     if (el && !el.classList.contains('expanded')) $('expand').hidden = el.scrollHeight - el.clientHeight < 3
   }
+  const canRead = d => d.link.kind !== 'sheets'
   function renderDocs() {
     const included = docs.filter((d) => d.checked).length
     const waiting = docs.some((d) => d.loading)
@@ -692,14 +761,22 @@
         .join('') + data.item.description,
     ).length
     const tooLarge = bytes > 32 * 1024
-    $('selection').textContent = docs.length > 1 ? (included === docs.length ? '取消全选' : '全选正文') : ''
-    $('selection').hidden = docs.length < 2
+    const selectable = docs.filter(canRead).length
+    $('selection').textContent = included === selectable ? '取消全选' : '全选正文'
+    $('selection').hidden = selectable < 2
     $('selection').disabled = waiting
     $('docrows').innerHTML = !docs.length
-      ? '<div class="note line">' + icon('file', 17) + '描述中没有识别到云文档或知识库链接。</div>'
+      ? '<div class="note line">' + icon('file', 17) + '描述中没有识别到云文档、知识库或电子表格链接。</div>'
       : '<div class="docset">' +
         docs
           .map((d, i) => {
+            if (!canRead(d)) {
+              const title = d.link.title || '电子表格 ' + (i + 1)
+              return `<div class="doc"><span class="sheet-spacer"></span>
+                <button class="docbody grow" data-do="external" data-index="${i}" title="在飞书打开 ${esc(title)}">
+                ${fileIcon('sheets')}<div class="grow"><div class="doclabel ellipsis">${esc(title)}</div>
+                <div class="hint">电子表格 · 在飞书打开</div></div><span class="symbol">${icon('open', 16)}</span></button></div>`
+            }
             const label = d.doc?.title || d.link.title || '关联文档 ' + (i + 1)
             const info = [d.link.kind === 'wiki' ? '知识库' : '云文档']
             if (d.loading) info.push('读取中…')
@@ -728,7 +805,7 @@
   /** 阅读器、详情和交接窗口共用文档缓存。弹窗关闭后只缓存已请求的正文，不加入交接。 */
   async function readDoc(index, { show = false, force = false, accept } = {}) {
     const d = docs[index]
-    if (!d || d.loading) return
+    if (!d || !canRead(d) || d.loading) return
     const action = show ? ++activeRequest : activeRequest
     d.loading = true
     d.error = ''
@@ -769,8 +846,8 @@
   }
   // 全选只在用户发起后读取原文，以两个并发限制 CLI 进程数。
   async function selectAll() {
-    if (docs.length > 20) return notice('单次最多选 20 篇，请分批勾选。')
-    if (docs.every((d) => d.checked)) {
+    if (docs.filter(canRead).length > 20) return notice('单次最多选 20 篇，请分批勾选。')
+    if (docs.every((d) => !canRead(d) || d.checked)) {
       docs.forEach((d) => (d.checked = false))
       renderDocs()
       return
@@ -780,7 +857,7 @@
     async function fetchNext() {
       while (docs === source && next < source.length) {
         const i = next++
-        if (!source[i].checked) await readDoc(i)
+        if (canRead(source[i]) && !source[i].checked) await readDoc(i)
       }
     }
     await Promise.all([fetchNext(), fetchNext()])
@@ -918,6 +995,11 @@
         return openRow(data.item)
       case 'source':
         return external(data.item.url)
+      case 'description-link': {
+        const url = session.descriptionTargets[index]
+        const image = session.images?.indexOf(url) ?? -1
+        return image < 0 ? external(url, true) : viewImage(session, image)
+      }
       case 'copy-id': {
         try {
           await navigator.clipboard.writeText(data.item.id)

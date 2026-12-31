@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFile, writeFile } from 'node:fs/promises'
 import { after, test } from 'node:test'
 import { handlers } from '../../dist/plugin/src/worker.mjs'
 import { createServices } from '../../dist/plugin/src/services.mjs'
@@ -18,17 +19,22 @@ const sections = [
 const instruction = '逐条列出需要补充的用例'
 
 /** 只替换外部命令和宿主，选段、预览与派发都经过安装包的真实处理逻辑。 */
-async function mount(t, nodes = [null]) {
+async function mount(t, nodes = [null], description = 'https://example.feishu.cn/docx/One') {
   const storage = new Map(), launches = [], errors = []
-  const item = { work_item_id: 101, work_item_name: '库存检查', work_item_type_key: 'story' }
+  const item = { work_item_id: 101, work_item_name: '库存检查', work_item_type_key: 'story', work_item_url: 'https://project.feishu.cn/demo/story/detail/101' }
   const ws = { id: 'w', name: '示例区', kind: 'worktree', hostId: 'local', path: '/sample', branch: 'main' }
-  let revision = 0
+  let revision = 0, downloads = 0
   async function run(program, args) {
     if (program === 'orca') return { result: { agents: [{ id: 'demo' }] } }
     if (program === 'lark-cli') {
       // 新版全文可直接通过大小校验，防止超限拦截掩盖刷新时的误选。
       const content = ++revision === 1 ? sections.join('\n\n') : '## 新范围\n新版独有内容\n\n## 新验收\n库存为零'
       return { document: { title: '库存说明', content, revision_id: revision } }
+    }
+    if (program === 'meegle' && args[0] === 'attachment') {
+      downloads++
+      await writeFile(args[args.indexOf('--output') + 1], await readFile(new URL('../../assets/overview.png', import.meta.url)))
+      return { success: true }
     }
     if (program === 'meegle' && args[0] === 'auth') return { authenticated: true }
     if (program === 'meegle' && args[0] === 'mywork') {
@@ -40,7 +46,7 @@ async function mount(t, nodes = [null]) {
       return {
         work_item_attribute: { ...item, owned_project: { key: 'demo' } },
         work_item_current_node: nodes.map(name => ({ name })),
-        work_item_fields: [{ key: 'description', value: 'https://example.feishu.cn/docx/One' }],
+        work_item_fields: [{ key: 'description', value: description }],
       }
     }
     throw new Error('未模拟的命令')
@@ -81,7 +87,7 @@ async function mount(t, nodes = [null]) {
   await page.addInitScript(() => { window.orca = { plugin: { request: window.requestPlugin } } })
   const click = name => page.locator('[data-do="' + name + '"]:visible').first().click()
   await page.goto(url)
-  return { page, click, launches, storage, reads: () => revision }
+  return { page, click, launches, storage, reads: () => revision, downloads: () => downloads }
 }
 
 async function selectFirst(t) {
@@ -213,4 +219,86 @@ test('同一工作项的两个待办分别进入配置和预览，保留全部�
     assert.equal(await page.locator('.current .stage').innerText(), node)
   }
   assert.deepEqual(launches, [])
+})
+
+test('工作项详情保留链接和代码，按需读取、缩放和保存图片，跳过表格正文', async t => {
+  const image = 'https://project.feishu.cn/goapi/v5/platform/file/stream/download/file'
+  const site = 'https://example.invalid/path_(one)?q=1&x=2'
+  const sheet = 'https://example.feishu.cn/sheets/Book?sheet=Tab'
+  const command = 'curl "' + site + '" -H "Accept: */*"'
+  const description = [
+    `[访问说明](${site}) ![详情截图](${image}) <!-- description -->`,
+    `[排期](${sheet}&from=share) [说明](https://example.feishu.cn/docx/One) https://example.feishu.cn/wiki/Two`,
+    '`' + site + '`', '```sh', command, '```',
+    '[无效](javascript:alert(1)) <img src=x onerror="alert(1)">',
+  ].join('\n')
+  const { page, click, downloads, reads } = await mount(t, [null], description)
+  await page.evaluate(() => {
+    window.opened = []
+    window.orca.shell = { openExternal(url) { window.opened.push(url); return { opened: true } } }
+    window.orca.files = { saveAs({ suggestedName, mimeType, data }) {
+      window.saved = [suggestedName, mimeType, data.byteLength]
+      return { status: 'saved' }
+    } }
+  })
+  await page.click('[data-wb="page:inbox"]:visible')
+  await page.waitForSelector('#desc .desc-image')
+  if (await page.isVisible('#expand')) await click('expand')
+  assert.equal(downloads(), 0)
+  assert.equal(await page.locator('#desc img, #desc a, #desc code button').count(), 0)
+  assert.deepEqual(await page.locator('#desc code').allTextContents(), [site, command])
+  assert.equal(await page.locator('#desc .desc-link').count(), 5)
+  await page.getByRole('button', { name: '访问说明', exact: true }).click()
+  await page.locator('#docrows .docbody').filter({ hasText: '排期' }).click()
+  assert.deepEqual(await page.evaluate(() => window.opened), [site, sheet])
+  assert.equal(reads(), 0)
+  assert.equal(await page.locator('#docrows .doc').count(), 3)
+  assert.equal(await page.locator('#docrows input').count(), 2)
+  await page.click('#desc .desc-image')
+  const img = page.locator('.image-stage img')
+  await img.waitFor()
+  assert.equal(downloads(), 1)
+  await page.setViewportSize({ width: 340, height: 720 })
+  assert.ok(await img.evaluate(el => el.clientWidth <= el.closest('dialog').clientWidth))
+  await img.click()
+  assert.ok(await img.evaluate(el => el.clientWidth === el.naturalWidth))
+  await page.click('#saveImage')
+  const original = await readFile(new URL('../../assets/overview.png', import.meta.url))
+  assert.deepEqual(await page.evaluate(() => window.saved), ['attachment-101-1.png', 'image/png', original.length])
+  await page.keyboard.press('Escape')
+  await page.setViewportSize({ width: 1220, height: 960 })
+  await click('configure')
+  assert.deepEqual(await page.locator('[data-add-doc]').evaluateAll(els => els.map(el => el.dataset.addDoc)), ['1', '2'])
+  await page.keyboard.press('Escape')
+  await click('select-all')
+  await page.waitForSelector('#docrows [data-select="2"]:checked')
+  assert.equal(reads(), 2)
+  assert.equal(await page.locator('#docrows :checked').count(), 2)
+  await click('select-all')
+  assert.equal(await page.locator('#docrows :checked').count(), 0)
+})
+
+test('图片权限不足可回到原工作项，关闭弹层后丢弃迟到的图片', async t => {
+  const { page, click } = await mount(t, [null], '![](https://project.feishu.cn/goapi/v5/platform/file/stream/download/example)')
+  await page.evaluate(() => {
+    const original = window.orca.plugin.request
+    window.orca.plugin.request = (method, ...rest) => method === 'desk.image'
+      ? new Promise(resolve => { window.finish = () => resolve({ ok: false, error: '附件权限不足' }) })
+      : original(method, ...rest)
+    window.orca.shell = { openExternal(url) { window.opened = url; return { opened: true } } }
+  })
+  await page.click('[data-wb="page:inbox"]:visible')
+  await page.click('.desc-image')
+  await page.keyboard.press('Escape')
+  await click('configure')
+  await page.evaluate(() => window.finish())
+  await page.waitForSelector('#desc .desc-image:enabled')
+  assert.equal(await page.locator('#drawer').getAttribute('data-kind'), 'config')
+  assert.equal(await page.innerText('#msg'), '')
+  await page.keyboard.press('Escape')
+  await page.click('.desc-image')
+  await page.evaluate(() => window.finish())
+  await page.getByText('附件权限不足').waitFor()
+  await page.locator('#drawer [data-do="source"]').click()
+  assert.equal(await page.evaluate(() => window.opened), 'https://project.feishu.cn/demo/story/detail/101')
 })

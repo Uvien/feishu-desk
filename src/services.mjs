@@ -3,6 +3,7 @@ import { cliDirectories, cliName, resolveCli } from './platform.mjs'
 import { homedir } from 'node:os'
 import { posix, win32 } from 'node:path'
 import { launcherCommand } from './launcher.mjs'
+import { downloadImage } from './images.mjs'
 import { createMeegle } from './meegle.mjs'
 import { createDocuments } from './documents.mjs'
 
@@ -58,8 +59,12 @@ async function execute(program, args, dirs) {
   if (!permitted && !(program === 'orca' && launcherCommand(args))) throw new Error('命令无效')
   if (program === 'orca' && remoteOrca()) throw new Error('请先切换到本机 Orca。')
 
-  dirs ??= cliDirectories()
-  const command = resolveCli(program, argv.slice(1), dirs)
+  return execJson(program, argv.slice(1), dirs)
+}
+
+/** 常规命令通过白名单，附件命令及其临时输出路径只能由 Worker 构造。 */
+async function execJson(program, args, dirs = cliDirectories()) {
+  const command = resolveCli(program, args, dirs)
   const windows = process.platform === 'win32'
   const env = {
     PATH: dirs.join(windows ? win32.delimiter : posix.delimiter),
@@ -161,5 +166,9 @@ export async function diagnostics(run = runCli) {
 }
 
 export function createServices(run = runCli) {
-  return { project: createMeegle(run), documents: createDocuments(run) }
+  return {
+    project: createMeegle(run),
+    documents: createDocuments(run),
+    image: (item, url) => downloadImage(item, url, run === runCli ? execJson : run),
+  }
 }

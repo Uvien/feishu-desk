@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm'
 
 const source = await readFile(new URL('../ui/reader.js', import.meta.url), 'utf8')
 const window = {}
-runInNewContext(source, { window }, { filename: 'reader.js' })
+runInNewContext(source, { window, URL }, { filename: 'reader.js' })
 const { markup, render } = window.DeskReader
 
 /** 标题、副标题由宿主转义，正文和底栏由阅读器生成。 */
@@ -183,4 +183,23 @@ test('超长输入在解析前截断，代理对、未闭合链接和密集表�
   assert.match(dense, /已截断/)
   assert.ok(dense.match(/<td>/g).length <= 6000)
   assert.match(dense, /<\/tbody><\/table><\/div><\/div>$/)
+})
+
+test('描述区的链接仅按下标打开，保留配对括号与代码，危险目标不能生成控件', () => {
+  const url = 'https://example.invalid/a_(b)?a=1&b=2'
+  const image = 'https://project.feishu.cn/goapi/v5/platform/file/stream/download/example'
+  const links = { targets: [], images: new Set([image]) }
+  const html = markup([
+    `**[入口](<${url}> "页面")** (请打开 ${url})。`,
+    `[![截图](${image})](https://other.invalid) <!-- 隐藏 -->`,
+    '[不可用](file:///test) [禁止](javascript:alert(0)) [账号](https://test@example.invalid)',
+    `<a href="${url}">HTML 入口</a> [` + '`参数`' + `](${url})`,
+    '```', '<!-- 保留 --> ' + url, '```',
+  ].join('\n'), { links })
+  assert.deepEqual(links.targets, [url, url, image, url, url])
+  assert.equal(html.match(/data-do="description-link"/g).length, 5)
+  assert.match(html, /<strong><button .*?>入口<\/button><\/strong>/)
+  assert.match(html, /查看图片 · 截图/)
+  assert.match(html, /<code>&lt;!-- 保留 --&gt; https:.*a=1&amp;b=2<\/code>/)
+  assert.doesNotMatch(html, /href=|<img|<a\b|javascript:|file:|隐藏|@example/)
 })

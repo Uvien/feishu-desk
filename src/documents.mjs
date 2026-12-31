@@ -6,7 +6,7 @@ const DIFF_WIDTH = 300
 function documentLink(value) {
   if (typeof value !== 'string' || value.length > 8192) return null
   const match =
-    /^https:\/\/([a-z0-9.-]+)\/(docx|wiki)\/([a-z0-9_-]{1,128})\/?(?:[?#][^\s\\<>"'\x00-\x1f]*)?$/i.exec(
+    /^https:\/\/([a-z0-9.-]+)\/(docx|wiki|sheets)\/([a-z0-9_-]{1,128})\/?(?:[?#][^\s\\<>"'\x00-\x1f]*)?$/i.exec(
       value,
     )
   if (!match) return null
@@ -14,7 +14,13 @@ function documentLink(value) {
   if (host.length > 253 || !/(^|\.)(feishu\.cn|larksuite\.com|larkoffice\.com)$/.test(host)) return null
   if (!host.split('.').every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))) return null
   const kind = match[2].toLowerCase()
-  return { url: `https://${host}/${kind}/${match[3]}`, kind }
+  let url = `https://${host}/${kind}/${match[3]}`
+  // 表格按工作表定位，分享来源等无关参数不参与去重。
+  if (kind === 'sheets') {
+    const sheet = new URL(value).searchParams.get('sheet')
+    if (/^[a-zA-Z0-9_-]{1,128}$/.test(sheet ?? '')) url += '?sheet=' + sheet
+  }
+  return { url, kind }
 }
 
 function decodeEntities(text) {
@@ -218,7 +224,7 @@ export function createDocuments(run) {
   return {
     async fetch(url) {
       const link = documentLink(url)
-      if (!link) throw new Error('仅支持可信的飞书云文档链接')
+      if (!link || link.kind === 'sheets') throw new Error('仅支持可信的飞书云文档链接')
       let result
       try {
         result = await run('lark-cli', [

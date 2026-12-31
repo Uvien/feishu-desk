@@ -53,7 +53,7 @@ test('拒绝伪域名、凭据、重定向、协议和路径绕过，非法地�
     'https://example.feishu.cn/other/../docx/D',
     'https://example.feishu.cn/docx/D%2Fetc',
     'https://invalid.example/?next=' + doc,
-    'https://example.feishu.cn/sheets/S',
+    'https://example.feishu.cn.invalid/sheets/S',
     'https://feishu.cn\\\\@invalid.example/docx/D',
     'http://feishu.cn/wiki/W',
     doc + '/extra',
@@ -250,4 +250,19 @@ test('长文档只展示有限差异并报告截断', () => {
   assert.equal(large.truncated, true)
   const wide = diffText('', '😀'.repeat(5000))
   assert.ok(wide.added[0].length <= 300 && wide.truncated)
+})
+
+test('表格按工作表识别并去重，仅提供跳转，不读取正文', async () => {
+  const sheet = 'https://example.feishu.cn/sheets/Book'
+  const tab = sheet + '?sheet=tab_1'
+  const other = sheet + '?sheet=tab-2'
+  assert.deepEqual(extractDocuments(`${tab}&from=share [数据](${tab}) ${other} ${sheet}#part`), [
+    { url: tab, title: '数据', kind: 'sheets' },
+    { url: other, title: '', kind: 'sheets' },
+    { url: sheet, title: '', kind: 'sheets' },
+  ])
+  let calls = 0
+  const docs = createDocuments(async () => { calls++ })
+  await assert.rejects(docs.fetch(tab), /链接/)
+  assert.equal(calls, 0)
 })

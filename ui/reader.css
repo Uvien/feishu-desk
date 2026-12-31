@@ -531,3 +531,55 @@
 #readerSections:not(:empty) {
   margin-bottom: 14px;
 }
+
+.prose .desc-link {
+  display: inline;
+  font: inherit;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-align: left;
+  padding: 0;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.prose .desc-image {
+  display: inline-block;
+  max-width: 100%;
+  padding: 2px 9px;
+  border: 1px solid var(--line);
+  background: var(--wash);
+  font-size: 13px;
+  text-decoration: none;
+}
+#drawer[data-kind='image'] {
+  width: fit-content;
+  min-width: min(360px, 88vw);
+}
+#drawer[data-kind='image'] .scroll {
+  overflow: auto;
+  padding: 14px;
+  background: var(--soft);
+}
+.image-stage {
+  text-align: center;
+}
+.image-stage button {
+  display: block;
+  margin: auto;
+  padding: 0;
+  cursor: zoom-in;
+}
+.image-stage img {
+  display: block;
+  max-width: 100%;
+  max-height: 64dvh;
+}
+.image-stage.original button {
+  cursor: zoom-out;
+  width: max-content;
+}
+.image-stage.original img {
+  max-width: none;
+  max-height: none;
+}

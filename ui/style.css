@@ -1027,6 +1027,10 @@ h2 {
 .docbody .hint {
   margin-top: 2px;
 }
+/* 表格只提供外部打开入口，图标与可勾选文档对齐。 */
+.sheet-spacer {
+  flex: 0 0 29px;
+}
 .tick {
   padding: 6px;
   display: inline-flex;
